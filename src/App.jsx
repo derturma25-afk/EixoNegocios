@@ -35,7 +35,21 @@ import {
   FileQuestion,
   Trophy,
   Download,
-  FileText
+  FileText,
+  Settings,
+  Unlock,
+  ToggleLeft,
+  ToggleRight,
+  Filter,
+  ArrowDown01,
+  ArrowUpAZ,
+  RotateCcw,
+  Image as ImageIcon,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Lightbulb,
+  List
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { 
@@ -55,17 +69,27 @@ import {
   doc, 
   onSnapshot, 
   query, 
-  orderBy,
   serverTimestamp,
   getDoc,
   setDoc,
   increment,
   arrayUnion,
   arrayRemove,
-  getDocs
+  getDocs,
+  where,
+  enableIndexedDbPersistence
 } from 'firebase/firestore';
 
-// --- Error Boundary (Proteção contra Tela Branca) ---
+// --- Helper Functions ---
+const getWeekLabel = (weekNum) => {
+  if (String(weekNum) === '8') return 'Provas Anteriores';
+  if (weekNum === 'Sem Semana Definida') return 'Extra';
+  return `Semana ${weekNum}`;
+};
+
+const ALL_WEEKS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+// --- Error Boundary ---
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -83,10 +107,10 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-gray-50 text-center">
+        <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-slate-50 text-center">
           <AlertTriangle size={48} className="text-red-500 mb-4" />
-          <h2 className="text-2xl font-bold text-gray-800 mb-2">Ops! Algo deu errado.</h2>
-          <p className="text-gray-600 mb-6 max-w-md">
+          <h2 className="text-2xl font-bold text-slate-800 mb-2">Ops! Algo deu errado.</h2>
+          <p className="text-slate-600 mb-6 max-w-md">
             Ocorreu um erro inesperado na exibição. Isso pode acontecer devido a uma falha temporária de conexão ou dados.
           </p>
           <button 
@@ -94,7 +118,7 @@ class ErrorBoundary extends React.Component {
                 this.setState({ hasError: false });
                 window.location.reload();
             }}
-            className="px-6 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors shadow-md"
+            className="px-6 py-3 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-md"
           >
             Recarregar Aplicação
           </button>
@@ -105,20 +129,15 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-// --- Funções Auxiliares de Segurança ---
-// Gera ID compatível com iOS antigo e novos navegadores
 const safeRandomID = () => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
     try {
       return crypto.randomUUID();
-    } catch(e) {
-      // Falback se crypto falhar
-    }
+    } catch(e) {}
   }
   return Date.now().toString(36) + Math.random().toString(36).substr(2);
 };
 
-// Lê localStorage sem quebrar em modo privado
 const safeLocalStorageGet = (key) => {
   try {
     const item = localStorage.getItem(key);
@@ -156,22 +175,31 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+// Ativar persistência offline (Cache Local)
+enableIndexedDbPersistence(db).catch((err) => {
+  if (err.code === 'failed-precondition') {
+      console.warn("Múltiplas abas abertas. Cache offline ativado apenas na aba principal.");
+  } else if (err.code === 'unimplemented') {
+      console.warn("Navegador atual não suporta cache offline do Firebase.");
+  }
+});
+
 // --- UI Components ---
-const Card = ({ children, className = "" }) => (
-  <div className={`bg-white rounded-lg shadow-md p-6 ${className}`}>
+const Card = ({ children, className = "", onClick }) => (
+  <div onClick={onClick} className={`bg-white rounded-xl shadow-sm border border-slate-100 p-6 ${className}`}>
     {children}
   </div>
 );
 
 const Button = ({ onClick, children, variant = "primary", className = "", disabled = false, type = "button" }) => {
-  const baseStyle = "px-4 py-2 rounded-md font-medium transition-colors flex items-center justify-center gap-2";
+  const baseStyle = "px-4 py-2 rounded-lg font-medium transition-all duration-200 flex items-center justify-center gap-2 active:scale-95";
   const variants = {
-    primary: "bg-blue-600 text-white hover:bg-blue-700 disabled:bg-blue-300",
-    secondary: "bg-gray-100 text-gray-700 hover:bg-gray-200",
-    danger: "bg-red-500 text-white hover:bg-red-600",
-    success: "bg-green-500 text-white hover:bg-green-600",
-    outline: "border border-gray-300 text-gray-600 hover:bg-gray-50",
-    ghost: "text-gray-500 hover:bg-gray-100"
+    primary: "bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-indigo-300 shadow-sm hover:shadow",
+    secondary: "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:border-slate-300",
+    danger: "bg-red-50 text-red-600 hover:bg-red-100 border border-red-100",
+    success: "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-100",
+    outline: "border border-slate-300 text-slate-600 hover:bg-slate-50",
+    ghost: "text-slate-500 hover:bg-slate-100"
   };
     
   return (
@@ -188,24 +216,101 @@ const Button = ({ onClick, children, variant = "primary", className = "", disabl
 
 const Input = ({ label, ...props }) => (
   <div className="mb-4">
-    {label && <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>}
+    {label && <label className="block text-sm font-semibold text-slate-700 mb-1.5">{label}</label>}
     <input 
-      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+      className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all disabled:bg-slate-50 text-slate-800 placeholder-slate-400"
       {...props}
     />
   </div>
 );
 
+// Componente para Upload de Imagem com compressão
+const ImageInput = ({ label, value, onChange }) => {
+  const [compressing, setCompressing] = useState(false);
+
+  const processFile = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    setCompressing(true);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+        const MAX_DIM = 800; // Limite para economizar espaço
+        
+        if (width > height) {
+          if (width > MAX_DIM) {
+            height *= MAX_DIM / width;
+            width = MAX_DIM;
+          }
+        } else {
+          if (height > MAX_DIM) {
+            width *= MAX_DIM / height;
+            height = MAX_DIM;
+          }
+        }
+        
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.6); // Compressão agressiva para evitar estourar db
+        onChange(dataUrl);
+        setCompressing(false);
+      };
+      img.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <div className="mb-4">
+      <label className="block text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">{label}</label>
+      <div className="flex flex-col gap-2">
+        {!value ? (
+            <label className="flex items-center gap-3 px-4 py-3 bg-white border border-dashed border-slate-300 rounded-lg cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-600 text-slate-500 transition-all w-full justify-center shadow-sm group">
+                <div className="p-2 bg-slate-100 rounded-full group-hover:bg-white transition-colors">
+                  <Camera size={20} />
+                </div>
+                <span className="font-medium text-sm">Tirar Foto ou Anexar</span>
+                <input type="file" accept="image/*" capture="environment" onChange={processFile} className="hidden" />
+            </label>
+        ) : (
+            <div className="relative group w-fit">
+                <img src={value} alt="Preview" className="h-32 w-auto object-cover rounded-lg border border-slate-200 shadow-sm" />
+                <button 
+                    onClick={() => onChange('')} 
+                    className="absolute -top-2 -right-2 p-1.5 bg-white text-red-500 border border-red-100 rounded-full shadow-md hover:bg-red-50 transition-colors" 
+                    title="Remover imagem"
+                    type="button"
+                >
+                    <X size={14} />
+                </button>
+            </div>
+        )}
+      </div>
+      {compressing && <span className="text-xs text-indigo-600 mt-2 flex items-center gap-1 font-medium"><Loader2 className="animate-spin" size={12} /> Processando imagem...</span>}
+    </div>
+  );
+};
+
 const ConfirmationModal = ({ isOpen, onClose, onConfirm, title, message }) => {
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-lg p-6 max-w-sm w-full shadow-xl transform transition-all scale-100 border-t-4 border-red-500">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+      <div className="bg-white rounded-xl p-6 max-w-sm w-full shadow-2xl transform transition-all scale-100 border-t-4 border-red-500">
         <div className="flex items-center gap-3 mb-4 text-red-600">
-          <AlertTriangle size={24} />
-          <h3 className="text-lg font-bold text-gray-900">{title}</h3>
+          <div className="p-2 bg-red-50 rounded-full">
+            <AlertTriangle size={24} />
+          </div>
+          <h3 className="text-lg font-bold text-slate-900">{title}</h3>
         </div>
-        <p className="text-gray-600 mb-6 leading-relaxed">{message}</p>
+        <p className="text-slate-600 mb-6 leading-relaxed text-sm">{message}</p>
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={onClose}>
             Cancelar
@@ -220,7 +325,7 @@ const ConfirmationModal = ({ isOpen, onClose, onConfirm, title, message }) => {
 };
 
 const Watermark = ({ text }) => {
-  const safeText = text || 'Computação';
+  const safeText = text || 'DER Systems';
   const repeats = Array.from({ length: 12 });
   return (
     <div className="fixed inset-0 z-[9999] pointer-events-none overflow-hidden flex flex-wrap content-between justify-between select-none p-8" aria-hidden="true">
@@ -229,12 +334,199 @@ const Watermark = ({ text }) => {
           key={i} 
           className="w-1/3 h-1/4 flex items-center justify-center transform -rotate-12 opacity-5 hover:opacity-10 transition-opacity"
         >
-          <span className="text-lg sm:text-2xl font-black text-gray-900 whitespace-nowrap uppercase tracking-widest">
+          <span className="text-lg sm:text-2xl font-black text-slate-900 whitespace-nowrap uppercase tracking-widest">
             {safeText}
           </span>
         </div>
       ))}
     </div>
+  );
+};
+
+// Componente Expansível para Questões (User View)
+const ExpandableQuestionCard = ({ item, handleVote, votedQuestions }) => {
+  const [expanded, setExpanded] = useState(false);
+  const questionPreview = item.question.length > 50 ? item.question.substring(0, 50) + "..." : item.question;
+  
+  return (
+    <Card 
+        onClick={() => setExpanded(!expanded)} 
+        className={`relative group transition-all duration-300 cursor-pointer hover:shadow-md border border-slate-100 ${expanded ? 'ring-2 ring-indigo-500/20 bg-indigo-50/10' : ''}`}
+    >
+      <div className="flex justify-between items-start gap-3">
+         <div className="flex-1">
+             <h3 className={`text-base font-semibold text-slate-800 flex items-start gap-2 leading-relaxed ${expanded ? 'whitespace-pre-line' : ''}`}>
+                <span className="text-indigo-600 select-none font-bold whitespace-nowrap bg-indigo-50 px-2 py-0.5 rounded text-xs mt-0.5">P:</span> 
+                {expanded ? item.question : questionPreview}
+             </h3>
+             {!expanded && (
+                <p className="text-xs text-slate-400 mt-2 ml-8 flex items-center gap-1 font-medium group-hover:text-indigo-500 transition-colors">
+                   Ver resposta completa <ChevronDown size={12} />
+                </p>
+             )}
+         </div>
+         <div className="text-slate-300 group-hover:text-indigo-400 transition-colors">
+             {expanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+         </div>
+      </div>
+
+      {expanded && (
+          <div className="animate-in fade-in slide-in-from-top-2 duration-300 mt-5 pt-4 border-t border-slate-100">
+              {item.questionImage && (
+                  <div className="mb-4">
+                     <img src={item.questionImage} alt="Imagem da pergunta" className="max-h-64 rounded-lg border border-slate-200 object-contain mx-auto" />
+                  </div>
+              )}
+
+              {item.alternatives && (
+                  <div className="mb-4 text-slate-700 text-sm leading-relaxed whitespace-pre-line pl-8 border-l-2 border-slate-200">
+                      {item.alternatives}
+                  </div>
+              )}
+              
+              <div className="text-slate-700 text-base leading-relaxed pl-4 border-l-4 border-indigo-500 bg-indigo-50/40 p-4 rounded-r-lg whitespace-pre-line">
+                  <span className="font-bold text-indigo-900 block mb-2 text-sm uppercase tracking-wide">Resposta:</span>
+                  {item.answer}
+                  {item.answerImage && (
+                      <div className="mt-4">
+                        <img src={item.answerImage} alt="Imagem da resposta" className="max-h-64 rounded-lg border border-slate-200 bg-white p-1 object-contain" />
+                      </div>
+                  )}
+              </div>
+
+              <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3" onClick={(e) => e.stopPropagation()}>
+                  <span className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 uppercase tracking-wide"><MessageCircle size={14} /> O conteúdo ajudou?</span>
+                  {votedQuestions[item.id] ? (
+                      <div className="text-xs font-bold text-emerald-600 bg-emerald-50 px-3 py-1.5 rounded-full border border-emerald-100 flex items-center gap-1">
+                          <CheckCircle size={12} /> Feedback enviado
+                      </div>
+                  ) : (
+                     <div className="flex gap-2">
+                         <button onClick={(e) => { e.stopPropagation(); handleVote(item.id, 'yes'); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition-all text-xs font-bold shadow-sm active:scale-95">
+                            <ThumbsUp size={14} /> Sim ({item.votes_positive || 0})
+                         </button>
+                         <button onClick={(e) => { e.stopPropagation(); handleVote(item.id, 'no'); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-all text-xs font-bold shadow-sm active:scale-95">
+                            <ThumbsDown size={14} /> Não ({item.votes_negative || 0})
+                         </button>
+                     </div>
+                  )}
+              </div>
+          </div>
+      )}
+    </Card>
+  );
+};
+
+// Componente de Quiz para Semana 8
+const QuizCard = ({ item, onVote, votedState }) => {
+  const [showAnswer, setShowAnswer] = useState(false);
+  const [userAnswer, setUserAnswer] = useState('');
+  const [expanded, setExpanded] = useState(false);
+
+  const questionPreview = item.question.length > 50 ? item.question.substring(0, 50) + "..." : item.question;
+
+  return (
+    <Card 
+        onClick={() => setExpanded(!expanded)} 
+        className={`mb-4 relative border shadow-md cursor-pointer transition-all duration-300 ${expanded ? 'ring-2 ring-purple-500/20 bg-purple-50/10 border-purple-100' : 'border-slate-100'}`}
+    >
+       <div className="absolute top-0 right-0 p-3 opacity-5 text-purple-600">
+          <FileQuestion size={64} />
+       </div>
+      
+      <div className="flex justify-between items-start gap-3 relative z-10">
+         <div className="flex-1">
+             <h3 className={`text-base font-semibold text-slate-800 flex items-start gap-2 leading-relaxed ${expanded ? 'whitespace-pre-line' : ''}`}>
+                <span className="text-purple-600 select-none font-bold whitespace-nowrap bg-purple-100 px-2 py-0.5 rounded text-xs mt-0.5">Quiz:</span> 
+                {expanded ? item.question : questionPreview}
+             </h3>
+             {!expanded && (
+                <p className="text-xs text-purple-400 mt-2 ml-10 flex items-center gap-1 font-medium group-hover:text-purple-600 transition-colors">
+                   Toque para responder <ChevronDown size={12} />
+                </p>
+             )}
+         </div>
+         <div className="text-slate-300 group-hover:text-purple-400">
+             {expanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+         </div>
+      </div>
+
+      {expanded && (
+          <div className="animate-in fade-in slide-in-from-top-4 duration-300 mt-5 pt-4 border-t border-dashed border-purple-100" onClick={(e) => e.stopPropagation()}>
+              {item.questionImage && (
+                  <div className="mb-4">
+                     <img src={item.questionImage} alt="Imagem da pergunta" className="max-h-64 rounded-lg border border-purple-100 object-contain mx-auto" />
+                  </div>
+              )}
+
+              {item.alternatives && (
+                  <div className="mb-4 text-slate-700 text-sm leading-relaxed whitespace-pre-line pl-8 border-l-2 border-purple-200">
+                      {item.alternatives}
+                  </div>
+              )}
+              
+              {!showAnswer ? (
+                <div className="space-y-4 mt-4">
+                    <textarea 
+                        className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 focus:outline-none resize-none bg-slate-50 text-slate-800 text-sm transition-all"
+                        rows="3"
+                        placeholder="Digite sua resposta aqui para conferir..."
+                        value={userAnswer}
+                        onChange={(e) => setUserAnswer(e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                    />
+                    <Button 
+                        onClick={(e) => { e.stopPropagation(); setShowAnswer(true); }} 
+                        className="w-full py-3 text-base shadow-md hover:shadow-lg transform transition-all active:scale-95 bg-purple-600 hover:bg-purple-700 text-white border-none"
+                    >
+                        <Lightbulb size={18} /> Conferir Resposta
+                    </Button>
+                </div>
+              ) : (
+                <div className="mt-4 animate-in fade-in slide-in-from-top-4 duration-500">
+                    {userAnswer && (
+                        <div className="mb-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
+                            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1 block">Sua Resposta:</span>
+                            <p className="text-slate-800 font-medium whitespace-pre-line italic">"{userAnswer}"</p>
+                        </div>
+                    )}
+                    
+                    <div className="mt-4 text-slate-800 text-base leading-relaxed pl-4 border-l-4 border-emerald-500 bg-emerald-50/50 p-4 rounded-r-xl shadow-sm whitespace-pre-line">
+                        <span className="font-bold text-emerald-800 block mb-2 flex items-center gap-2 text-sm uppercase tracking-wide"><CheckCircle size={16} /> Resposta Correta:</span>
+                        {item.answer}
+                        {item.answerImage && (
+                            <div className="mt-4">
+                                <img src={item.answerImage} alt="Imagem da resposta" className="max-h-64 rounded-lg border border-slate-200 bg-white p-1 object-contain" />
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-purple-50 rounded-xl border border-purple-100">
+                        <span className="text-sm font-semibold text-purple-800 flex items-center gap-2">Você acertou?</span>
+                        {votedState[item.id] ? (
+                            <div className="text-xs font-bold text-purple-700 bg-white px-3 py-1.5 rounded-full border border-purple-200 shadow-sm flex items-center gap-1">
+                                <CheckCircle size={14} /> Resposta registrada!
+                            </div>
+                        ) : (
+                            <div className="flex gap-2">
+                                <button onClick={() => onVote(item.id, 'yes')} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-emerald-600 border border-emerald-200 hover:bg-emerald-50 transition-all text-xs font-bold shadow-sm active:scale-95">
+                                <ThumbsUp size={16} /> Sim ({item.quiz_yes || 0})
+                                </button>
+                                <button onClick={() => onVote(item.id, 'no')} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-red-500 border border-red-200 hover:bg-red-50 transition-all text-xs font-bold shadow-sm active:scale-95">
+                                <ThumbsDown size={16} /> Não ({item.quiz_no || 0})
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                    
+                    <button onClick={(e) => { e.stopPropagation(); setShowAnswer(false); setUserAnswer(''); }} className="mt-6 mx-auto text-xs font-bold text-slate-500 hover:text-purple-600 uppercase tracking-wide flex items-center gap-1 transition-colors">
+                        <RotateCcw size={14} /> Tentar novamente
+                    </button>
+                </div>
+              )}
+          </div>
+      )}
+    </Card>
   );
 };
 
@@ -246,7 +538,6 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
     
   useEffect(() => {
-    // Carregar jsPDF para geração de arquivos
     const script = document.createElement('script');
     script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
     script.async = true;
@@ -340,42 +631,44 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50">
-        <Loader2 className="animate-spin text-blue-600 mb-4" size={48} />
-        <p className="text-gray-500 font-medium">Carregando sistema seguro...</p>
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
+        <Loader2 className="animate-spin text-indigo-600 mb-4" size={48} />
+        <p className="text-slate-500 font-medium">Carregando sistema seguro...</p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 font-sans text-gray-800 select-none relative">
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-800 select-none relative">
       <ErrorBoundary>
-        <header className="bg-white shadow-sm sticky top-0 z-10 print:hidden">
+        <header className="bg-white shadow-sm sticky top-0 z-20 print:hidden border-b border-slate-100">
           <div className="max-w-5xl mx-auto px-4 py-4 flex justify-between items-center">
-            <div className="flex items-center gap-2 cursor-pointer" onClick={() => !isAdmin && setView('landing')}>
-              <Search className="text-blue-600" size={24} />
-              <h1 className="text-xl font-bold text-gray-800">Computação Bimestre Ímpar</h1>
+            <div className="flex items-center gap-3 cursor-pointer group" onClick={() => !isAdmin && setView('landing')}>
+              <div className="bg-indigo-600 p-2 rounded-lg shadow-lg shadow-indigo-200 group-hover:scale-105 transition-transform">
+                  <Search className="text-white" size={20} />
+              </div>
+              <h1 className="text-xl font-extrabold text-slate-800 tracking-tight group-hover:text-indigo-700 transition-colors">DER Systems</h1>
             </div>
             
             <div className="flex items-center gap-4">
               {view === 'landing' && !isAdmin && (
                 <button 
                   onClick={() => setView('admin-login')}
-                  className="text-sm font-medium text-gray-500 hover:text-blue-600 flex items-center gap-2 transition-colors px-3 py-2 rounded-md hover:bg-gray-50"
+                  className="text-xs font-bold text-slate-500 hover:text-indigo-600 flex items-center gap-2 transition-colors px-3 py-2 rounded-lg hover:bg-slate-50"
                 >
-                  <Lock size={16} /> Área Administrativa
+                  <Lock size={14} /> Área Administrativa
                 </button>
               )}
 
               {isAdmin && (
-                <div className="flex items-center gap-2 mr-2 px-3 py-1 bg-blue-50 text-blue-700 rounded-full text-xs font-bold border border-blue-100">
+                <div className="flex items-center gap-2 mr-2 px-3 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-bold border border-indigo-100">
                     <ShieldAlert size={14} /> Modo Admin Ativo
                 </div>
               )}
 
               {view !== 'landing' && (
-                <Button variant="outline" onClick={goHome} className="text-sm">
-                  <LogOut size={16} /> {isAdmin ? 'Sair do Admin' : 'Voltar'}
+                <Button variant="outline" onClick={goHome} className="text-xs py-1.5 h-9">
+                  <LogOut size={14} /> {isAdmin ? 'Sair' : 'Voltar'}
                 </Button>
               )}
             </div>
@@ -396,25 +689,32 @@ export default function App() {
 // --- Landing Page ---
 function LandingPage({ setView }) {
   return (
-    <div className="flex flex-col items-center justify-center space-y-10 mt-12">
+    <div className="flex flex-col items-center justify-center space-y-12 mt-16 animate-in fade-in slide-in-from-bottom-8 duration-700">
       <div className="text-center space-y-4 max-w-2xl">
-        <h2 className="text-4xl font-extrabold text-gray-900 tracking-tight">Negócios Bimestre Ímpar</h2>
-        <p className="text-lg text-gray-600">
-          Pesquise respostas e tire suas dúvidas de forma rápida e simples.
+        <h2 className="text-5xl font-black text-slate-900 tracking-tighter leading-tight">
+          DER <span className="text-indigo-600">Systems</span>
+        </h2>
+        <p className="text-lg text-slate-500 font-medium max-w-lg mx-auto leading-relaxed">
+          Sua plataforma centralizada para estudos, questões e revisões inteligentes.
         </p>
       </div>
 
-      <div className="w-full max-w-md">
-        <Card className="hover:shadow-xl transition-all duration-300 cursor-pointer border-t-4 border-blue-600 transform hover:-translate-y-1">
-          <div className="flex flex-col items-center text-center space-y-6 py-6" onClick={() => setView('user-portal')}>
-            <div className="bg-blue-50 p-6 rounded-full">
-              <User size={48} className="text-blue-600" />
+      <div className="w-full max-w-sm">
+        <Card 
+            className="hover:shadow-2xl hover:shadow-indigo-200/50 transition-all duration-300 cursor-pointer border-t-8 border-t-indigo-600 transform hover:-translate-y-2 group"
+            onClick={() => setView('user-portal')}
+        >
+          <div className="flex flex-col items-center text-center space-y-8 py-4">
+            <div className="bg-indigo-50 p-6 rounded-full group-hover:bg-indigo-100 transition-colors">
+              <User size={40} className="text-indigo-600" />
             </div>
-            <div>
-              <h3 className="text-2xl font-bold text-gray-800 mb-2">Acesso do Usuário</h3>
-              <p className="text-gray-500">Clique aqui para se identificar e acessar as perguntas disponíveis.</p>
+            <div className="space-y-2">
+              <h3 className="text-2xl font-bold text-slate-800">Acesso do Estudante</h3>
+              <p className="text-slate-500 text-sm px-4">Identifique-se para acessar as questões e materiais de estudo.</p>
             </div>
-            <Button className="w-full text-lg py-3">Acessar Sistema</Button>
+            <Button className="w-full text-base py-3 shadow-lg shadow-indigo-200">
+                Acessar Plataforma <ArrowLeft className="rotate-180" size={18} />
+            </Button>
           </div>
         </Card>
       </div>
@@ -455,52 +755,52 @@ function AdminLogin({ setView }) {
   return (
     <div className="max-w-md mx-auto mt-10">
       <Card>
-        <div className="text-center mb-6">
-          <div className="bg-blue-100 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 text-blue-600">
-            <Lock size={24} />
+        <div className="text-center mb-8">
+          <div className="bg-indigo-100 w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4 text-indigo-600 rotate-3">
+            <Lock size={28} />
           </div>
-          <h2 className="text-2xl font-bold">Acesso Administrativo</h2>
-          <p className="text-sm text-gray-500 mt-1">Insira suas credenciais do Firebase</p>
+          <h2 className="text-2xl font-bold text-slate-800">Acesso Administrativo</h2>
+          <p className="text-sm text-slate-500 mt-2">Área restrita para gestão do sistema</p>
         </div>
           
-        <form onSubmit={handleLogin} className="space-y-4">
+        <form onSubmit={handleLogin} className="space-y-5">
           <Input 
             type="email" 
-            label="E-mail" 
+            label="E-mail Corporativo" 
             value={email} 
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="admin@exemplo.com"
+            placeholder="admin@dersystems.com"
             required
             autoComplete="email"
           />
           <Input 
             type="password" 
-            label="Senha" 
+            label="Senha de Acesso" 
             value={password} 
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Sua senha segura"
+            placeholder="••••••••"
             required
             autoComplete="current-password"
           />
            
           {error && (
-            <div className="bg-red-50 text-red-600 p-3 rounded-md text-sm flex items-center gap-2">
-              <AlertCircle size={16} />
+            <div className="bg-red-50 text-red-600 p-4 rounded-lg text-sm flex items-start gap-3 border border-red-100">
+              <AlertCircle size={18} className="mt-0.5 shrink-0" />
               {error}
             </div>
           )}
            
-          <Button type="submit" className="w-full" disabled={isLoading}>
-            {isLoading ? <Loader2 className="animate-spin" /> : 'Entrar no Painel'}
+          <Button type="submit" className="w-full py-3 text-base" disabled={isLoading}>
+            {isLoading ? <Loader2 className="animate-spin" /> : 'Acessar Painel'}
           </Button>
            
-          <div className="text-center pt-2">
+          <div className="text-center pt-4">
              <button 
                type="button" 
                onClick={() => setView('landing')}
-               className="text-sm text-gray-500 hover:text-gray-700 underline"
+               className="text-xs font-bold text-slate-400 hover:text-indigo-600 transition-colors"
              >
-               Voltar para tela inicial
+               ← Voltar para tela inicial
              </button>
           </div>
         </form>
@@ -513,22 +813,144 @@ function AdminLogin({ setView }) {
 function AdminDashboard() {
   const [activeTab, setActiveTab] = useState('questions');
 
+  const TabButton = ({ id, label, icon: Icon, badge }) => (
+    <button 
+        onClick={() => setActiveTab(id)} 
+        className={`
+            px-4 py-2.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap flex items-center gap-2
+            ${activeTab === id 
+                ? 'bg-indigo-600 text-white shadow-md' 
+                : 'text-slate-600 hover:bg-slate-100'}
+        `}
+    >
+        {Icon && <Icon size={16} />}
+        {label}
+        {badge && <span className="bg-orange-500 text-white text-[10px] px-1.5 rounded-full">{badge}</span>}
+    </button>
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold text-gray-800">Painel Administrativo</h2>
-        <div className="flex bg-white rounded-lg p-1 shadow-sm border overflow-x-auto">
-          <button onClick={() => setActiveTab('questions')} className={`px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${activeTab === 'questions' ? 'bg-blue-100 text-blue-700' : 'text-gray-600 hover:bg-gray-50'}`}>Questões</button>
-           <button onClick={() => setActiveTab('subjects')} className={`px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${activeTab === 'subjects' ? 'bg-blue-100 text-blue-700' : 'text-gray-600 hover:bg-gray-50'}`}>Matérias</button>
-          <button onClick={() => setActiveTab('users')} className={`px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${activeTab === 'users' ? 'bg-blue-100 text-blue-700' : 'text-gray-600 hover:bg-gray-50'}`}>Usuários</button>
-          <button onClick={() => setActiveTab('suggestions')} className={`px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap flex items-center gap-1 ${activeTab === 'suggestions' ? 'bg-blue-100 text-blue-700' : 'text-gray-600 hover:bg-gray-50'}`}>Sugestões <span className="text-xs bg-orange-100 text-orange-700 px-1 rounded-full border border-orange-200">Novo</span></button>
+    <div className="space-y-8 relative">
+      <div className="sticky top-[60px] sm:top-[72px] z-10 bg-slate-50/95 backdrop-blur-md pt-2 pb-4 border-b border-slate-200/60 mb-6 -mx-4 px-4 md:mx-0 md:px-0">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+          <div>
+              <h2 className="text-2xl font-bold text-slate-800">Painel de Controle</h2>
+              <p className="text-sm text-slate-500">Gerencie todo o conteúdo do aplicativo</p>
+          </div>
+          
+          <div className="flex bg-white rounded-xl p-1.5 shadow-sm border border-slate-200 overflow-x-auto max-w-full">
+            <TabButton id="questions" label="Questões" icon={FileQuestion} />
+            <TabButton id="subjects" label="Matérias" icon={BookOpen} />
+            <TabButton id="users" label="Usuários" icon={User} />
+            <TabButton id="weeks" label="Semanas" icon={Calendar} />
+            <TabButton id="suggestions" label="Sugestões" icon={Lightbulb} badge="Novo" />
+          </div>
         </div>
       </div>
 
-      {activeTab === 'questions' && <ManageQuestions />}
-      {activeTab === 'subjects' && <ManageSubjects />}
-      {activeTab === 'users' && <ManageUsers />}
-      {activeTab === 'suggestions' && <ManageSuggestions />}
+      <div className="animate-in fade-in duration-300">
+        {activeTab === 'questions' && <ManageQuestions />}
+        {activeTab === 'subjects' && <ManageSubjects />}
+        {activeTab === 'users' && <ManageUsers />}
+        {activeTab === 'weeks' && <ManageWeeks />}
+        {activeTab === 'suggestions' && <ManageSuggestions />}
+      </div>
+    </div>
+  );
+}
+
+// --- Manage Weeks (New) ---
+function ManageWeeks() {
+  const [weekSettings, setWeekSettings] = useState({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'week_config');
+    const unsub = onSnapshot(docRef, (snap) => {
+      if (snap.exists()) {
+        setWeekSettings(snap.data());
+      } else {
+        const defaultSettings = {};
+        ALL_WEEKS.forEach(w => defaultSettings[`week_${w}_locked`] = false);
+        setWeekSettings(defaultSettings);
+      }
+      setLoading(false);
+    }, (error) => {
+        console.error("Erro ao carregar configurações de semanas:", error);
+        setLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  const toggleWeek = async (weekNum) => {
+    const key = `week_${weekNum}_locked`;
+    const newVal = !weekSettings[key];
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'week_config');
+    
+    try {
+      await setDoc(docRef, { [key]: newVal }, { merge: true });
+    } catch (e) {
+      console.error("Error toggling week", e);
+      alert("Erro ao salvar configuração.");
+    }
+  };
+
+  if (loading) return <div className="text-center py-12"><Loader2 className="animate-spin mx-auto text-indigo-600" /> Carregando configurações...</div>;
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <div className="flex items-center gap-4 mb-8 pb-6 border-b border-slate-100">
+           <div className="bg-purple-100 text-purple-600 p-3 rounded-xl">
+             <Settings size={28} />
+           </div>
+           <div>
+             <h3 className="text-xl font-bold text-slate-800">Controle de Visibilidade</h3>
+             <p className="text-sm text-slate-500">Defina quais semanas estarão acessíveis para os estudantes.</p>
+           </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+          {ALL_WEEKS.map(weekNum => {
+            const isLocked = weekSettings[`week_${weekNum}_locked`];
+            return (
+              <div 
+                key={weekNum} 
+                onClick={() => toggleWeek(weekNum)}
+                className={`
+                  relative p-5 rounded-2xl border-2 transition-all cursor-pointer select-none group flex flex-col items-center justify-center gap-4
+                  ${isLocked 
+                    ? 'border-red-100 bg-red-50/50 hover:bg-red-50' 
+                    : 'border-emerald-100 bg-emerald-50/50 hover:bg-emerald-50'}
+                `}
+              >
+                <div className={`
+                   p-3.5 rounded-full transition-colors shadow-sm
+                   ${isLocked ? 'bg-white text-red-500' : 'bg-white text-emerald-600'}
+                `}>
+                  {isLocked ? <Lock size={24} /> : <Unlock size={24} />}
+                </div>
+                
+                <div className="text-center">
+                  <span className="block font-bold text-slate-800 text-lg">
+                    {getWeekLabel(weekNum)}
+                  </span>
+                  <span className={`text-[10px] font-black uppercase tracking-widest ${isLocked ? 'text-red-500' : 'text-emerald-600'}`}>
+                    {isLocked ? 'Bloqueado' : 'Liberado'}
+                  </span>
+                </div>
+
+                <div className="absolute top-4 right-4">
+                    {isLocked 
+                        ? <ToggleLeft size={24} className="text-red-300" /> 
+                        : <ToggleRight size={24} className="text-emerald-500" />
+                    }
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
     </div>
   );
 }
@@ -538,12 +960,12 @@ function ManageSuggestions() {
   const [suggestions, setSuggestions] = useState([]);
 
   useEffect(() => {
-    const q = query(
-      collection(db, 'artifacts', appId, 'public', 'data', 'pending_questions'),
-      orderBy('createdAt', 'desc')
-    );
+    // Otimização: Não usar array na order, o JS ordena localmente para evitar erro de índice
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'pending_questions'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      setSuggestions(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      docs.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+      setSuggestions(docs);
     }, (err) => console.error("Erro ao ler sugestões", err));
     return () => unsubscribe();
   }, []);
@@ -554,13 +976,27 @@ function ManageSuggestions() {
       await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'questions'), {
         question: item.question,
         answer: item.answer,
+        alternatives: item.alternatives || '',
         subject: item.subject,
         week: item.week,
+        questionImage: item.questionImage || '',
+        answerImage: item.answerImage || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         votes_positive: 0,
         votes_negative: 0
       });
+
+      if (item.submittedBy) {
+        try {
+          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'app_users', item.submittedBy), { 
+              score: increment(1) 
+          });
+        } catch(e) {
+            console.warn("Could not update user score", e);
+        }
+      }
+
       await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'pending_questions', item.id));
     } catch (e) {
       console.error("Erro ao aprovar:", e);
@@ -585,30 +1021,41 @@ function ManageSuggestions() {
         </h3>
         
         {suggestions.length === 0 ? (
-          <div className="text-center py-12 bg-gray-50 rounded-lg border border-dashed border-gray-200">
-            <CheckCircle size={48} className="mx-auto text-green-200 mb-2" />
-            <p className="text-gray-500">Tudo limpo! Nenhuma sugestão pendente.</p>
+          <div className="text-center py-12 bg-slate-50 rounded-lg border border-dashed border-slate-200">
+            <CheckCircle size={48} className="mx-auto text-emerald-200 mb-2" />
+            <p className="text-slate-500">Tudo limpo! Nenhuma sugestão pendente.</p>
           </div>
         ) : (
           <div className="space-y-4">
             {suggestions.map((item) => (
               <div key={item.id} className="bg-white border border-orange-100 rounded-lg p-4 shadow-sm hover:shadow-md transition-shadow relative">
                 <div className="absolute top-4 right-4 flex gap-2">
-                  <button onClick={() => handleApprove(item)} className="flex items-center gap-1 px-3 py-1 bg-green-100 text-green-700 rounded-md hover:bg-green-200 text-xs font-bold transition-colors">
+                  <button onClick={() => handleApprove(item)} className="flex items-center gap-1 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-md hover:bg-emerald-100 text-xs font-bold transition-colors border border-emerald-100">
                     <CheckCircle size={14} /> Aprovar
                   </button>
-                  <button onClick={() => handleReject(item.id)} className="flex items-center gap-1 px-3 py-1 bg-red-100 text-red-700 rounded-md hover:bg-red-200 text-xs font-bold transition-colors">
+                  <button onClick={() => handleReject(item.id)} className="flex items-center gap-1 px-3 py-1 bg-red-50 text-red-700 rounded-md hover:bg-red-100 text-xs font-bold transition-colors border border-red-100">
                     <XCircle size={14} /> Rejeitar
                   </button>
                 </div>
                 <div className="flex gap-2 mb-2 mt-1">
-                  <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-xs font-bold uppercase">{item.subject}</span>
-                  <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs font-bold uppercase flex items-center gap-1"><Calendar size={10} /> Semana {item.week}</span>
+                  <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded text-xs font-bold uppercase">{item.subject}</span>
+                  <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs font-bold uppercase flex items-center gap-1"><Calendar size={10} /> {getWeekLabel(item.week)}</span>
                 </div>
-                <h4 className="font-bold text-gray-800 mb-2 pr-40 text-lg">{item.question}</h4>
-                <div className="bg-orange-50/50 p-3 rounded border-l-4 border-orange-200 text-gray-700 text-sm whitespace-pre-line">
-                  <span className="font-bold text-orange-800 block mb-1">Resposta Sugerida:</span>
+                <h4 className="font-bold text-slate-800 mb-3 pr-40 text-base whitespace-pre-line">{item.question}</h4>
+                {item.questionImage && (
+                    <img src={item.questionImage} alt="Imagem da pergunta" className="max-h-32 rounded-lg border border-gray-200 mb-2 object-contain" />
+                )}
+                {item.alternatives && (
+                    <div className="mb-3 text-slate-700 text-sm whitespace-pre-line pl-4 border-l-2 border-slate-200">
+                        {item.alternatives}
+                    </div>
+                )}
+                <div className="bg-orange-50/50 p-4 rounded-lg border-l-4 border-orange-300 text-slate-700 text-sm whitespace-pre-line">
+                  <span className="font-bold text-orange-800 block mb-2 uppercase tracking-wide text-xs">Resposta Sugerida:</span>
                   {item.answer}
+                  {item.answerImage && (
+                      <img src={item.answerImage} alt="Imagem da resposta" className="max-h-32 rounded-lg border border-gray-200 mt-2 object-contain block bg-white" />
+                  )}
                 </div>
               </div>
             ))}
@@ -627,12 +1074,11 @@ function ManageSubjects() {
   const [viewingSubject, setViewingSubject] = useState(null);
 
   useEffect(() => {
-    const q = query(
-      collection(db, 'artifacts', appId, 'public', 'data', 'subjects'),
-      orderBy('name')
-    );
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'subjects'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      setSubjects(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      docs.sort((a,b) => (a.name || '').localeCompare(b.name || ''));
+      setSubjects(docs);
     }, (err) => console.error("Erro ao ler matérias", err));
     return () => unsubscribe();
   }, []);
@@ -702,8 +1148,8 @@ function ManageSubjects() {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <Card>
-        <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-          <Plus size={20} /> Cadastrar Matéria
+        <h3 className="text-lg font-bold mb-4 flex items-center gap-2 text-slate-800">
+          <Plus size={20} className="text-indigo-600" /> Cadastrar Matéria
         </h3>
         <form onSubmit={handleAdd} className="space-y-4">
           <Input 
@@ -716,8 +1162,8 @@ function ManageSubjects() {
             {isSubmitting ? 'Salvando...' : 'Adicionar Matéria'}
           </Button>
         </form>
-        <div className="mt-8 pt-4 border-t">
-            <h4 className="text-sm font-semibold text-gray-700 mb-2">Ferramentas</h4>
+        <div className="mt-8 pt-6 border-t border-slate-100">
+            <h4 className="text-xs font-bold text-slate-400 mb-3 uppercase tracking-wider">Ações em Lote</h4>
             <Button variant="outline" onClick={importFromQuestions} disabled={isSubmitting} className="w-full text-xs">
               <RefreshCw size={14} /> Importar das Perguntas Existentes
             </Button>
@@ -725,25 +1171,25 @@ function ManageSubjects() {
       </Card>
 
       <Card>
-        <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-          <Library size={20} /> Matérias Ativas ({subjects.length})
+        <h3 className="text-lg font-bold mb-4 flex items-center gap-2 text-slate-800">
+          <Library size={20} className="text-indigo-600" /> Matérias Ativas ({subjects.length})
         </h3>
-        <div className="max-h-[400px] overflow-y-auto space-y-2">
+        <div className="max-h-[400px] overflow-y-auto space-y-2 pr-2">
           {subjects.length === 0 ? (
-            <p className="text-gray-400 italic text-center py-8">Nenhuma matéria cadastrada.</p>
+            <p className="text-slate-400 italic text-center py-8">Nenhuma matéria cadastrada.</p>
           ) : (
             subjects.map(s => (
               <div 
                 key={s.id} 
                 onClick={() => setViewingSubject(s.name)}
-                className="flex justify-between items-center p-3 bg-gray-50 rounded border border-gray-100 group hover:bg-blue-50 transition-colors cursor-pointer"
+                className="flex justify-between items-center p-3.5 bg-slate-50 rounded-xl border border-slate-100 group hover:bg-indigo-50 hover:border-indigo-100 transition-colors cursor-pointer"
               >
-                <span className="font-medium text-gray-800 flex-1">{s.name}</span>
+                <span className="font-semibold text-slate-700 group-hover:text-indigo-700 flex-1">{s.name}</span>
                 <button 
                   onClick={(e) => { e.stopPropagation(); handleDelete(s.id); }}
-                  className="text-gray-400 hover:text-red-500 p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                  className="text-slate-400 hover:text-red-500 p-1 opacity-0 group-hover:opacity-100 transition-opacity"
                 >
-                  <Trash2 size={16} />
+                  <Trash2 size={18} />
                 </button>
               </div>
             ))
@@ -758,25 +1204,43 @@ function ManageSubjects() {
 function SubjectDetailView({ subject, onBack }) {
   const [questions, setQuestions] = useState([]);
   const [editingId, setEditingId] = useState(null);
-  const [editForm, setEditForm] = useState({ q: '', a: '', w: '1' });
+  const [editForm, setEditForm] = useState({ q: '', alts: '', a: '', w: '1', qImg: '', aImg: '' });
   const [isSaving, setIsSaving] = useState(false);
   const [selectedWeek, setSelectedWeek] = useState(null);
+  const [weekSettings, setWeekSettings] = useState({});
 
   useEffect(() => {
+    // Optimization for Admin: only fetch questions for this specific subject
     const q = query(
-      collection(db, 'artifacts', appId, 'public', 'data', 'questions'),
-      orderBy('question', 'asc')
+        collection(db, 'artifacts', appId, 'public', 'data', 'questions'),
+        where("subject", "==", subject)
     );
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const all = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setQuestions(all.filter(item => item.subject === subject));
-    }, (err) => console.error(err));
+      all.sort((a,b) => (a.question || '').localeCompare(b.question || ''));
+      setQuestions(all);
+    }, (err) => console.error("Erro ao ler questions detalhe", err));
     return () => unsubscribe();
   }, [subject]);
 
+  useEffect(() => {
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'week_config');
+    const unsub = onSnapshot(docRef, (snap) => {
+      if(snap.exists()) setWeekSettings(snap.data());
+    }, (err) => console.error("Erro config semanas detalhe", err));
+    return () => unsub();
+  }, []);
+
   const handleEditClick = (item) => {
     setEditingId(item.id);
-    setEditForm({ q: item.question, a: item.answer, w: item.week || '1' });
+    setEditForm({ 
+        q: item.question, 
+        alts: item.alternatives || '',
+        a: item.answer, 
+        w: item.week || '1',
+        qImg: item.questionImage || '',
+        aImg: item.answerImage || ''
+    });
   };
 
   const handleSaveEdit = async () => {
@@ -785,9 +1249,13 @@ function SubjectDetailView({ subject, onBack }) {
     try {
         await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'questions', editingId), {
             question: editForm.q,
+            alternatives: editForm.alts,
             answer: editForm.a,
             week: editForm.w,
-            updatedAt: serverTimestamp()
+            questionImage: editForm.qImg,
+            answerImage: editForm.aImg,
+            updatedAt: serverTimestamp(),
+            votes_negative: 0 // Resolve alertas
         });
         setEditingId(null);
     } catch(e) {
@@ -807,9 +1275,8 @@ function SubjectDetailView({ subject, onBack }) {
       }
   };
 
-  // Função para gerar o PDF
-  const handleDownloadPDF = (weekNum) => {
-    const weekLabel = weekNum === 'Sem Semana Definida' ? weekNum : `Semana ${weekNum}`;
+  const handleDownloadPDF = (weekNum, pdfType) => {
+    const weekLabel = getWeekLabel(weekNum);
     const filteredQs = questionsByWeek[weekNum] || [];
 
     if (!window.jspdf) {
@@ -823,15 +1290,24 @@ function SubjectDetailView({ subject, onBack }) {
     const pageHeight = doc.internal.pageSize.getHeight();
     const margin = 20;
     const bottomMargin = 20;
+    let currentY = 55;
 
-    // Adicionar Marca D'água
+    const checkPageBreak = (heightNeeded) => {
+        if (currentY + heightNeeded > pageHeight - bottomMargin) {
+            doc.addPage();
+            addWatermark(doc);
+            currentY = margin;
+        }
+    };
+
+    
     const addWatermark = (pdfDoc) => {
         pdfDoc.saveGraphicsState();
         pdfDoc.setGState(new pdfDoc.GState({ opacity: 0.08 }));
         pdfDoc.setFontSize(40);
         pdfDoc.setTextColor(150, 150, 150);
         
-        const watermarkText = "COMPUTAÇÃO";
+        const watermarkText = "DER SYSTEMS";
         for (let i = 1; i <= 3; i++) {
             for (let j = 1; j <= 3; j++) {
                 pdfDoc.text(watermarkText, (pageWidth / 3) * i - (pageWidth / 4), (pageHeight / 3) * j - (pageHeight / 6), {
@@ -845,10 +1321,9 @@ function SubjectDetailView({ subject, onBack }) {
 
     addWatermark(doc);
 
-    // Título do PDF
     doc.setFontSize(22);
     doc.setTextColor(0, 0, 0);
-    doc.text("Computação Bimestre Ímpar", pageWidth / 2, 20, { align: 'center' });
+    doc.text(`DER Systems - ${pdfType === 'completo' ? 'Versão Completa' : 'Versão Resumida'}`, pageWidth / 2, 20, { align: 'center' });
     
     doc.setFontSize(14);
     doc.text(`Matéria: ${subject}`, 20, 35);
@@ -857,68 +1332,81 @@ function SubjectDetailView({ subject, onBack }) {
     doc.setLineWidth(0.5);
     doc.line(20, 45, pageWidth - 20, 45);
 
-    let currentY = 55;
-
     filteredQs.forEach((q, index) => {
-        // Calcular alturas necessárias
+        // 1. Pergunta Text
         doc.setFont("helvetica", "bold");
         doc.setFontSize(12);
-        const questionLines = doc.splitTextToSize(`${index + 1}. Pergunta: ${q.question}`, pageWidth - 40);
-        const qLineHeight = 7;
-        const qTotalHeight = questionLines.length * qLineHeight;
-
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(11);
-        const answerLines = doc.splitTextToSize(`Resposta: ${q.answer}`, pageWidth - 50);
-        const aLineHeight = 6;
-        const aTotalHeight = answerLines.length * aLineHeight;
+        doc.setTextColor(0, 0, 0);
+        const qLines = doc.splitTextToSize(`${index + 1}. Pergunta: ${q.question}`, pageWidth - 40);
         
-        const spacing = 10;
-        const totalBlockHeight = qTotalHeight + aTotalHeight + spacing;
+        checkPageBreak(qLines.length * 7);
+        doc.text(qLines, margin, currentY);
+        currentY += (qLines.length * 7) + 2;
 
-        // Lógica de Paginação Inteligente
-        if (totalBlockHeight < (pageHeight - margin - bottomMargin)) {
-             if (currentY + totalBlockHeight > pageHeight - bottomMargin) {
-                 doc.addPage();
-                 addWatermark(doc);
-                 currentY = margin;
-             }
+        // 2. Pergunta Image
+        if (q.questionImage) {
+            try {
+                const props = doc.getImageProperties(q.questionImage);
+                const ratio = props.width / props.height;
+                let w = 120;
+                let h = w / ratio;
+                if (h > 80) { h = 80; w = h * ratio; }
+                checkPageBreak(h + 5);
+                doc.addImage(q.questionImage, props.fileType, margin, currentY, w, h);
+                currentY += h + 5;
+            } catch(e) { console.warn(e) }
         }
 
-        // Imprimir Pergunta (Linha a Linha para segurança)
+        // 3. Alternativas (Somente se for PDF Completo e tiver texto de alternativas)
+        if (pdfType === 'completo' && q.alternatives) {
+            doc.setFont("helvetica", "italic");
+            doc.setFontSize(11);
+            doc.setTextColor(80, 80, 80);
+            const altLines = doc.splitTextToSize(`Alternativas:\n${q.alternatives}`, pageWidth - 40);
+            checkPageBreak(altLines.length * 6);
+            doc.text(altLines, margin, currentY);
+            currentY += (altLines.length * 6) + 3;
+        }
+
+        // 4. Resposta Correta Label (Destaque)
+        checkPageBreak(15);
         doc.setFont("helvetica", "bold");
         doc.setFontSize(12);
-        
-        questionLines.forEach(line => {
-            if (currentY + qLineHeight > pageHeight - bottomMargin) {
-                doc.addPage();
-                addWatermark(doc);
-                currentY = margin;
-            }
-            doc.text(line, margin, currentY);
-            currentY += qLineHeight;
-        });
+        doc.setTextColor(22, 163, 74); // Tailwind Emerald 600
+        doc.text("[ RESPOSTA CORRETA ]", margin, currentY);
+        currentY += 6;
 
-        currentY += 2; // Pequeno espaço entre P e R
-
-        // Imprimir Resposta (Linha a Linha)
+        // 5. Resposta Text
         doc.setFont("helvetica", "normal");
         doc.setFontSize(11);
+        doc.setTextColor(0, 0, 0);
+        const aLines = doc.splitTextToSize(q.answer, pageWidth - 40);
+        checkPageBreak(aLines.length * 6);
+        doc.text(aLines, margin, currentY);
+        currentY += (aLines.length * 6) + 3;
 
-        answerLines.forEach(line => {
-            if (currentY + aLineHeight > pageHeight - bottomMargin) {
-                doc.addPage();
-                addWatermark(doc);
-                currentY = margin;
-            }
-            doc.text(line, margin + 5, currentY);
-            currentY += aLineHeight;
-        });
+        // 6. Resposta Image
+        if (q.answerImage) {
+            try {
+                const props = doc.getImageProperties(q.answerImage);
+                const ratio = props.width / props.height;
+                let w = 120;
+                let h = w / ratio;
+                if (h > 80) { h = 80; w = h * ratio; }
+                checkPageBreak(h + 5);
+                doc.addImage(q.answerImage, props.fileType, margin, currentY, w, h);
+                currentY += h + 5;
+            } catch(e) {}
+        }
 
-        currentY += spacing;
+        currentY += 8; // Spacing between questions
+        checkPageBreak(5);
+        doc.setDrawColor(200, 200, 200);
+        doc.line(margin, currentY, pageWidth - margin, currentY);
+        currentY += 8;
     });
 
-    const fileName = `${subject.replace(/\s+/g, '_')}_${weekLabel.replace(/\s+/g, '_')}.pdf`;
+    const fileName = `${subject.replace(/\s+/g, '_')}_${weekLabel.replace(/\s+/g, '_')}_${pdfType}.pdf`;
     doc.save(fileName);
   };
 
@@ -950,14 +1438,14 @@ function SubjectDetailView({ subject, onBack }) {
                 <ArrowLeft size={16} /> {selectedWeek ? 'Voltar para Semanas' : 'Voltar para Matérias'}
             </Button>
             <div>
-              <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-                <GraduationCap className="text-blue-600" />
+              <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                <GraduationCap className="text-indigo-600" />
                 {subject}
-                {selectedWeek && <span className="text-gray-400 text-xl">/ Semana {selectedWeek}</span>}
+                {selectedWeek && <span className="text-slate-400 text-xl">/ {getWeekLabel(selectedWeek)}</span>}
               </h2>
-              <p className="text-gray-500 text-sm">
+              <p className="text-slate-500 text-sm">
                   {selectedWeek 
-                    ? `Gerenciando questões da Semana ${selectedWeek}`
+                    ? `Gerenciando questões`
                     : `Gerenciando ${questions.length} questões cadastradas`
                   }
               </p>
@@ -965,83 +1453,121 @@ function SubjectDetailView({ subject, onBack }) {
         </div>
         
         {questions.length === 0 ? (
-            <Card className="text-center py-12 text-gray-500 bg-gray-50 border-2 border-dashed border-gray-200">
-                <FolderOpen size={48} className="mx-auto text-gray-300 mb-4" />
+            <Card className="text-center py-12 text-slate-500 bg-slate-50 border-2 border-dashed border-slate-200">
+                <FolderOpen size={48} className="mx-auto text-slate-300 mb-4" />
                 <p className="font-medium">Nenhuma pergunta encontrada para esta matéria.</p>
             </Card>
         ) : (
             <>
-                {/* Seleção de Semanas */}
                 {!selectedWeek && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                         {sortedWeeks.map(week => (
-                            <button
-                                key={week}
-                                onClick={() => setSelectedWeek(week)}
-                                className="bg-white p-6 rounded-xl border border-gray-200 hover:border-blue-500 hover:shadow-lg transition-all text-left flex flex-col gap-4 group relative"
-                            >
-                                <div className="flex justify-between items-start">
-                                    <div className="bg-gray-50 p-3 rounded-lg text-gray-600 group-hover:bg-blue-50 group-hover:text-blue-600 transition-colors">
-                                        <Calendar size={24} />
-                                    </div>
-                                    <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-                                        {week === 'Sem Semana Definida' ? 'Extra' : `Semana ${week}`}
-                                    </span>
-                                </div>
-                                <div>
-                                    <span className="font-bold text-lg text-gray-800 group-hover:text-blue-700 block">
-                                        Acessar Questões
-                                    </span>
-                                    <span className="text-sm text-gray-500">
-                                        {questionsByWeek[week].length} questões
-                                    </span>
-                                </div>
-                            </button>
-                         ))}
+                         {sortedWeeks.map(week => {
+                            const isLocked = weekSettings[`week_${week}_locked`];
+                            return (
+                              <button
+                                  key={week}
+                                  onClick={() => setSelectedWeek(week)}
+                                  className={`
+                                    p-6 rounded-2xl border transition-all text-left flex flex-col gap-4 group relative
+                                    ${isLocked ? 'bg-red-50/50 border-red-100 hover:bg-red-50' : 'bg-white border-slate-200 hover:border-indigo-300 hover:shadow-lg hover:-translate-y-1'}
+                                  `}
+                              >
+                                  <div className="flex justify-between items-start">
+                                      <div className={`
+                                        p-3.5 rounded-xl transition-colors shadow-sm
+                                        ${isLocked ? 'bg-white text-red-500' : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white'}
+                                      `}>
+                                          <Calendar size={24} />
+                                      </div>
+                                      <span className="text-[10px] font-black uppercase tracking-widest flex items-center gap-1 text-slate-400">
+                                          {isLocked && <Lock size={12} className="text-red-400" />}
+                                          {getWeekLabel(week)}
+                                      </span>
+                                  </div>
+                                  <div>
+                                      <span className="font-bold text-lg text-slate-800 group-hover:text-indigo-700 block">
+                                          Acessar Questões
+                                      </span>
+                                      <span className="text-sm font-medium text-slate-500">
+                                          {questionsByWeek[week].length} questões
+                                      </span>
+                                  </div>
+                              </button>
+                            );
+                         })}
                     </div>
                 )}
 
-                {/* Lista de Questões da Semana Selecionada */}
                 {selectedWeek && (
                     <div className="animate-in fade-in duration-300">
-                         <div className="flex justify-between items-center mb-4 border-b border-gray-200 pb-2">
-                            <h3 className="text-lg font-bold text-gray-700 flex items-center gap-2">
-                                <Calendar size={18} /> 
-                                {selectedWeek === 'Sem Semana Definida' ? selectedWeek : `Semana ${selectedWeek}`}
+                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 border-b border-slate-200 pb-4">
+                            <h3 className="text-lg font-bold text-slate-700 flex items-center gap-2">
+                                <Calendar size={18} className="text-indigo-600" /> 
+                                {getWeekLabel(selectedWeek)}
                             </h3>
-                            <button 
-                                onClick={() => handleDownloadPDF(selectedWeek)}
-                                title="Baixar PDF da Semana"
-                                className="flex items-center gap-1 px-3 py-1 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors text-xs font-bold border border-red-100"
-                            >
-                                <FileText size={14} /> Gerar PDF
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button 
+                                    onClick={() => handleDownloadPDF(selectedWeek, 'resumido')}
+                                    className="flex items-center gap-1.5 px-4 py-2 bg-white text-slate-700 rounded-lg hover:bg-slate-50 hover:text-indigo-600 transition-colors text-sm font-bold shadow-sm border border-slate-200"
+                                >
+                                    <FileText size={14} /> PDF Resumido
+                                </button>
+                                <button 
+                                    onClick={() => handleDownloadPDF(selectedWeek, 'completo')}
+                                    className="flex items-center gap-1.5 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg hover:bg-indigo-100 transition-colors text-sm font-bold shadow-sm border border-indigo-100"
+                                >
+                                    <List size={14} /> PDF Completo
+                                </button>
+                            </div>
                         </div>
 
                         <div className="space-y-4">
                              {questionsByWeek[selectedWeek]?.map(q => (
-                                 <Card key={q.id} className={`relative transition-all ${editingId === q.id ? 'ring-2 ring-blue-400 bg-blue-50/50' : ''}`}>
+                                 <Card key={q.id} className={`relative transition-all ${editingId === q.id ? 'ring-2 ring-indigo-400 bg-indigo-50/20' : ''}`}>
                                      {editingId === q.id ? (
                                          <div className="space-y-4">
-                                             <textarea value={editForm.q} onChange={e => setEditForm({...editForm, q: e.target.value})} className="w-full border p-2 rounded" rows={2} />
-                                             <textarea value={editForm.a} onChange={e => setEditForm({...editForm, a: e.target.value})} className="w-full border p-2 rounded" rows={4} />
-                                             <select value={editForm.w} onChange={e => setEditForm({...editForm, w: e.target.value})} className="w-full border p-2 rounded">
-                                                 {[1,2,3,4,5,6,7].map(n => <option key={n} value={n}>Semana {n}</option>)}
+                                             <textarea value={editForm.q} onChange={e => setEditForm({...editForm, q: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500" rows={2} />
+                                             <ImageInput label="Imagem (Pergunta)" value={editForm.qImg} onChange={(val) => setEditForm({...editForm, qImg: val})} />
+                                             
+                                             <div>
+                                                <label className="block text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">Alternativas (Opcional)</label>
+                                                <textarea value={editForm.alts} onChange={e => setEditForm({...editForm, alts: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500" rows={3} placeholder="Ex: A) ... B) ... C) ..." />
+                                             </div>
+
+                                             <textarea value={editForm.a} onChange={e => setEditForm({...editForm, a: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500" rows={4} />
+                                             <ImageInput label="Imagem (Resposta)" value={editForm.aImg} onChange={(val) => setEditForm({...editForm, aImg: val})} />
+
+                                             <select value={editForm.w} onChange={e => setEditForm({...editForm, w: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg">
+                                                 {ALL_WEEKS.map(n => <option key={n} value={n}>{getWeekLabel(n)}</option>)}
                                              </select>
-                                             <div className="flex gap-2 justify-end pt-2">
-                                                 <Button variant="secondary" onClick={() => setEditingId(null)}>Cancelar</Button>
-                                                 <Button variant="success" onClick={handleSaveEdit} disabled={isSaving}>Salvar</Button>
+                                             <div className="flex gap-3 justify-end pt-4 border-t border-slate-100">
+                                                 <Button variant="ghost" onClick={() => setEditingId(null)}>Cancelar</Button>
+                                                 <Button variant="success" onClick={handleSaveEdit} disabled={isSaving}>Salvar Alterações</Button>
                                              </div>
                                          </div>
                                      ) : (
                                          <>
                                              <div className="absolute top-4 right-4 flex gap-2">
-                                                 <button onClick={() => handleEditClick(q)} className="text-blue-500 p-2"><Pencil size={18} /></button>
-                                                 <button onClick={() => handleDeleteQ(q.id)} className="text-red-500 p-2"><Trash2 size={18} /></button>
+                                                 <button onClick={() => handleEditClick(q)} className="text-indigo-500 hover:text-indigo-700 bg-indigo-50 p-2 rounded-lg transition-colors"><Pencil size={16} /></button>
+                                                 <button onClick={() => handleDeleteQ(q.id)} className="text-red-500 hover:text-red-700 bg-red-50 p-2 rounded-lg transition-colors"><Trash2 size={16} /></button>
                                              </div>
                                              <div className="pr-20">
-                                                 <h4 className="font-bold text-gray-900 mb-2">{q.question}</h4>
-                                                 <div className="text-gray-600 text-sm whitespace-pre-line pl-4 border-l-4 border-gray-200 bg-gray-50/50 p-2 rounded-r">{q.answer}</div>
+                                                 <h4 className="font-semibold text-slate-800 mb-3 whitespace-pre-line leading-relaxed">{q.question}</h4>
+                                                 {q.questionImage && (
+                                                     <img src={q.questionImage} alt="Imagem da pergunta" className="max-h-48 rounded-lg border border-slate-200 mb-4 object-contain" />
+                                                 )}
+                                                 {q.alternatives && (
+                                                     <div className="mb-4 text-slate-600 text-sm whitespace-pre-line pl-4 border-l-2 border-slate-200">
+                                                         {q.alternatives}
+                                                     </div>
+                                                 )}
+                                                 <div className="text-slate-600 text-sm whitespace-pre-line pl-4 border-l-4 border-indigo-200 bg-slate-50 p-3 rounded-r-lg leading-relaxed">
+                                                     <span className="font-bold text-indigo-900 block mb-1">Resposta Correta:</span>
+                                                     {q.answer}
+                                                 </div>
+                                                 {q.answerImage && (
+                                                     <img src={q.answerImage} alt="Imagem da resposta" className="max-h-48 rounded-lg border border-slate-200 mt-3 ml-4 object-contain block bg-white" />
+                                                 )}
                                              </div>
                                          </>
                                      )}
@@ -1061,29 +1587,35 @@ function ManageQuestions() {
   const [questions, setQuestions] = useState([]);
   const [availableSubjects, setAvailableSubjects] = useState([]);
   const [newQ, setNewQ] = useState('');
+  const [newAlts, setNewAlts] = useState('');
   const [newA, setNewA] = useState('');
+  const [newQImage, setNewQImage] = useState('');
+  const [newAImage, setNewAImage] = useState('');
   const [subject, setSubject] = useState('');
   const [week, setWeek] = useState('1'); 
   const [editingId, setEditingId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deletingQuestion, setDeletingQuestion] = useState(null);
+  const [viewMode, setViewMode] = useState('add');
 
   useEffect(() => {
-    const q = query(
-      collection(db, 'artifacts', appId, 'public', 'data', 'questions'),
-      orderBy('question', 'asc')
-    );
+    // Using a simpler query, sorting in memory to respect limits
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'questions'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      setQuestions(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      const fetched = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      fetched.sort((a, b) => (a.question || '').localeCompare(b.question || ''));
+      setQuestions(fetched);
     }, (err) => console.error("Erro ao ler questões", err));
     return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'subjects'), orderBy('name'));
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'subjects'));
     const unsub = onSnapshot(q, (snap) => {
-      setAvailableSubjects(snap.docs.map(d => d.data().name));
-    });
+      const fetched = snap.docs.map(d => d.data().name);
+      fetched.sort((a,b) => a.localeCompare(b));
+      setAvailableSubjects(fetched);
+    }, (err) => console.error("Erro ao ler subjects", err));
     return () => unsub();
   }, []);
 
@@ -1094,13 +1626,19 @@ function ManageQuestions() {
     try {
       const payload = {
         question: newQ,
+        alternatives: newAlts,
         answer: newA,
+        questionImage: newQImage,
+        answerImage: newAImage,
         subject: subject,
         week: week,
         updatedAt: serverTimestamp()
       };
       if (editingId) {
-        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'questions', editingId), payload);
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'questions', editingId), {
+            ...payload,
+            votes_negative: 0
+        });
       } else {
         await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'questions'), {
           ...payload,
@@ -1118,18 +1656,34 @@ function ManageQuestions() {
   const startEdit = (item) => {
     setEditingId(item.id);
     setNewQ(item.question);
+    setNewAlts(item.alternatives || '');
     setNewA(item.answer);
+    setNewQImage(item.questionImage || '');
+    setNewAImage(item.answerImage || '');
     setSubject(item.subject || '');
     setWeek(item.week || '1');
+    setViewMode('add');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const resetForm = () => {
     setEditingId(null);
     setNewQ('');
+    setNewAlts('');
     setNewA('');
+    setNewQImage('');
+    setNewAImage('');
     setSubject('');
     setWeek('1');
+  };
+
+  const resolveAlert = async (item) => {
+      if(!confirm("Deseja marcar este alerta como resolvido? Os votos negativos serão zerados.")) return;
+      try {
+          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'questions', item.id), {
+              votes_negative: 0
+          });
+      } catch(e) { console.error(e); }
   };
 
   const confirmDelete = async () => {
@@ -1143,8 +1697,12 @@ function ManageQuestions() {
     }
   };
 
+  const reportedQuestions = useMemo(() => {
+      return questions.filter(q => (q.votes_negative || 0) > 0).sort((a,b) => (b.votes_negative || 0) - (a.votes_negative || 0));
+  }, [questions]);
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div className="space-y-6">
       <ConfirmationModal 
         isOpen={!!deletingQuestion}
         onClose={() => setDeletingQuestion(null)}
@@ -1153,64 +1711,128 @@ function ManageQuestions() {
         message="Tem certeza que deseja excluir esta pergunta?"
       />
 
-      <Card className="lg:col-span-1 h-fit sticky top-24 border-t-4 border-blue-600">
-        <h3 className="text-lg font-bold mb-4 flex items-center gap-2">{editingId ? 'Editar Pergunta' : 'Nova Pergunta'}</h3>
-        <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <Input 
-              label="Matéria / Assunto"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Selecione ou digite nova..."
-              required
-              list="subjects-options"
-            />
-            <datalist id="subjects-options">
-              {availableSubjects.map(sub => <option key={sub} value={sub} />)}
-            </datalist>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Semana</label>
-            <select value={week} onChange={(e) => setWeek(e.target.value)} className="w-full px-3 py-2 border rounded-md">
-              {[1, 2, 3, 4, 5, 6, 7].map(num => <option key={num} value={num}>Semana {num}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Pergunta</label>
-            <textarea className="w-full px-3 py-2 border rounded-md" rows="3" value={newQ} onChange={(e) => setNewQ(e.target.value)} required />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Resposta</label>
-            <textarea className="w-full px-3 py-2 border rounded-md" rows="5" value={newA} onChange={(e) => setNewA(e.target.value)} required />
-          </div>
-          <div className="flex gap-2">
-             {editingId && <Button onClick={resetForm} variant="secondary" className="flex-1">Cancelar</Button>}
-            <Button type="submit" className="flex-1" disabled={isSubmitting}>{isSubmitting ? 'Salvando...' : (editingId ? 'Salvar' : 'Cadastrar')}</Button>
-          </div>
-        </form>
-      </Card>
-
-      <div className="lg:col-span-2 space-y-4">
-        <h3 className="text-lg font-bold mb-2">Perguntas Cadastradas ({questions.length})</h3>
-        {questions.length === 0 ? (
-          <p className="text-gray-500 italic">Nenhuma pergunta cadastrada.</p>
-        ) : (
-          questions.map((item) => (
-            <Card key={item.id} className={`relative group transition-all ${editingId === item.id ? 'ring-2 ring-orange-400 bg-orange-50' : ''}`}>
-              <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                 <button onClick={() => startEdit(item)} className="p-1 text-gray-400 hover:text-blue-600 bg-white rounded-md shadow-sm border border-gray-100"><Pencil size={18} /></button>
-                <button onClick={() => setDeletingQuestion(item)} className="p-1 text-gray-400 hover:text-red-500 bg-white rounded-md shadow-sm border border-gray-100"><Trash2 size={18} /></button>
-              </div>
-              <div className="flex gap-2 mb-2">
-                <span className="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-blue-100 text-blue-800 uppercase">{item.subject || 'Geral'}</span>
-                <span className="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-gray-100 text-gray-600 uppercase flex items-center gap-1">Semana {item.week || 1}</span>
-              </div>
-              <h4 className="font-semibold text-blue-800 mb-2 pr-16">{item.question}</h4>
-              <p className="text-gray-600 whitespace-pre-line text-sm bg-white/50 p-3 rounded">{item.answer}</p>
-            </Card>
-          ))
-        )}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-100">
+         <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <FileQuestion className="text-indigo-600" size={20} />
+            Gestão de Questões
+         </h3>
+         <div className="flex gap-2 w-full sm:w-auto">
+            <Button 
+                variant={viewMode === 'add' ? 'primary' : 'outline'} 
+                onClick={() => setViewMode('add')}
+                className="flex-1 sm:flex-none text-sm"
+            >
+                <Plus size={16} /> {editingId ? 'Editando Questão' : 'Nova Questão'}
+            </Button>
+            <Button 
+                variant={viewMode === 'reported' ? 'danger' : 'outline'} 
+                onClick={() => setViewMode('reported')}
+                className="flex-1 sm:flex-none text-sm relative"
+            >
+                <AlertCircle size={16} /> Reportadas
+                {reportedQuestions.length > 0 && (
+                    <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full animate-bounce">
+                        {reportedQuestions.length}
+                    </span>
+                )}
+            </Button>
+         </div>
       </div>
+
+      {viewMode === 'add' && (
+          <Card className="border-t-4 border-indigo-600 animate-in fade-in zoom-in-95 duration-300">
+            <h3 className="text-lg font-bold mb-6 flex items-center gap-2 text-slate-800">
+                {editingId ? 'Editar Pergunta Selecionada' : 'Cadastrar Nova Pergunta'}
+            </h3>
+            <form onSubmit={handleSave} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div>
+                    <Input 
+                      label="Matéria / Assunto"
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      placeholder="Selecione ou digite nova..."
+                      required
+                      list="subjects-options"
+                    />
+                    <datalist id="subjects-options">
+                      {availableSubjects.map(sub => <option key={sub} value={sub} />)}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">Semana</label>
+                    <select value={week} onChange={(e) => setWeek(e.target.value)} className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-white">
+                      {ALL_WEEKS.map(num => <option key={num} value={num}>{getWeekLabel(num)}</option>)}
+                    </select>
+                  </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1.5">Pergunta</label>
+                <textarea className="w-full px-4 py-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500" rows="3" value={newQ} onChange={(e) => setNewQ(e.target.value)} required />
+                <div className="mt-2"><ImageInput label="Imagem (Pergunta)" value={newQImage} onChange={setNewQImage} /></div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1.5">Alternativas (Opcional - Útil para PDF Completo)</label>
+                <textarea className="w-full px-4 py-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500" rows="3" value={newAlts} onChange={(e) => setNewAlts(e.target.value)} placeholder="A) Opção 1&#10;B) Opção 2&#10;C) Opção 3" />
+              </div>
+              
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1.5">Resposta</label>
+                <textarea className="w-full px-4 py-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500" rows="5" value={newA} onChange={(e) => setNewA(e.target.value)} required />
+                <div className="mt-2"><ImageInput label="Imagem (Resposta)" value={newAImage} onChange={setNewAImage} /></div>
+              </div>
+
+              <div className="flex gap-3 pt-4 border-t border-slate-100">
+                 {editingId && <Button onClick={resetForm} variant="secondary" className="px-8">Cancelar Edição</Button>}
+                <Button type="submit" className="flex-1 py-3 text-base" disabled={isSubmitting}>{isSubmitting ? 'Salvando...' : (editingId ? 'Salvar Edição' : 'Cadastrar Pergunta')}</Button>
+              </div>
+            </form>
+          </Card>
+      )}
+
+      {viewMode === 'reported' && (
+          <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-300">
+            {reportedQuestions.length === 0 ? (
+              <p className="text-slate-500 italic text-center py-12 bg-white rounded-xl border border-slate-100 shadow-sm">Oba! Nenhuma pergunta reportada com erro.</p>
+            ) : (
+              reportedQuestions.map((item) => (
+                <Card key={item.id} className="relative group transition-all duration-300 border-l-4 border-l-red-500">
+                  <div className="absolute top-4 right-4 flex gap-2 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
+                     <button onClick={() => startEdit(item)} className="p-2 text-indigo-600 hover:bg-indigo-100 bg-indigo-50 rounded-lg shadow-sm transition-colors" title="Editar para Corrigir"><Pencil size={16} /></button>
+                     <button onClick={() => resolveAlert(item)} className="p-2 text-emerald-600 hover:bg-emerald-100 bg-emerald-50 rounded-lg shadow-sm transition-colors" title="Ignorar Alerta (Falso Positivo)"><CheckCircle size={16} /></button>
+                     <button onClick={() => setDeletingQuestion(item)} className="p-2 text-red-600 hover:bg-red-100 bg-red-50 rounded-lg shadow-sm transition-colors" title="Excluir Questão"><Trash2 size={16} /></button>
+                  </div>
+                  
+                  <div className="flex gap-2 mb-3 items-center flex-wrap pr-24">
+                    <span className="flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-black tracking-widest bg-red-100 text-red-700 animate-pulse uppercase">
+                        <AlertCircle size={12} /> {item.votes_negative} Reportes
+                    </span>
+                    <span className="inline-block px-2.5 py-1 rounded text-[10px] font-black tracking-widest bg-indigo-100 text-indigo-700 uppercase">{item.subject || 'Geral'}</span>
+                    <span className="inline-block px-2.5 py-1 rounded text-[10px] font-black tracking-widest bg-slate-100 text-slate-600 uppercase flex items-center gap-1">{getWeekLabel(item.week || 1)}</span>
+                  </div>
+
+                  <h4 className="font-semibold text-slate-800 mb-3 whitespace-pre-line leading-relaxed">{item.question}</h4>
+                  {item.questionImage && (
+                      <img src={item.questionImage} alt="Imagem da pergunta" className="max-h-48 rounded-lg border border-slate-200 mb-4 object-contain" />
+                  )}
+                  {item.alternatives && (
+                      <div className="mb-4 text-slate-600 text-sm whitespace-pre-line pl-4 border-l-2 border-slate-200">
+                          {item.alternatives}
+                      </div>
+                  )}
+                  <div className="text-slate-600 whitespace-pre-line text-sm bg-slate-50 p-4 rounded-lg border border-slate-100 leading-relaxed">
+                      {item.answer}
+                      {item.answerImage && (
+                          <img src={item.answerImage} alt="Imagem da resposta" className="max-h-48 rounded-lg border border-slate-200 mt-4 object-contain block bg-white" />
+                      )}
+                  </div>
+                </Card>
+              ))
+            )}
+          </div>
+      )}
     </div>
   );
 }
@@ -1219,24 +1841,46 @@ function ManageQuestions() {
 function ManageUsers() {
   const [appUsers, setAppUsers] = useState([]);
   const [deletingUser, setDeletingUser] = useState(null);
+  const [sortBy, setSortBy] = useState('default');
 
   useEffect(() => {
     const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'app_users'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const fetchedUsers = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      const sortedUsers = fetchedUsers.sort((a, b) => {
-        const isPendingA = a.status === 'pending';
-        const isPendingB = b.status === 'pending';
-        if (isPendingA && !isPendingB) return -1;
-        if (!isPendingA && isPendingB) return 1;
-        const nameA = a.name || '';
-        const nameB = b.name || '';
-        return nameA.localeCompare(nameB, 'pt-BR', { sensitivity: 'base' });
-      });
-      setAppUsers(sortedUsers);
+      setAppUsers(fetchedUsers);
     }, (err) => console.error("Erro ao ler usuários", err));
     return () => unsubscribe();
   }, []);
+
+  const sortedUsers = useMemo(() => {
+    if (!Array.isArray(appUsers)) return [];
+    const users = [...appUsers];
+    try {
+        if (sortBy === 'score_desc') {
+            return users.sort((a, b) => {
+                const scoreA = Number(a.score) || 0;
+                const scoreB = Number(b.score) || 0;
+                if (scoreA !== scoreB) return scoreB - scoreA;
+                return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+            });
+        }
+        if (sortBy === 'name_asc') {
+            return users.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+        }
+        return users.sort((a, b) => {
+            const weightA = a.status === 'approved' ? 1 : 0;
+            const weightB = b.status === 'approved' ? 1 : 0;
+            
+            if (weightA !== weightB) {
+                return weightA - weightB;
+            }
+            return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+        });
+    } catch (e) {
+        console.error("Erro na ordenação:", e);
+        return users; 
+    }
+  }, [appUsers, sortBy]);
 
   const toggleStatus = async (user) => {
     const newStatus = user.status === 'approved' ? 'pending' : 'approved';
@@ -1256,31 +1900,66 @@ function ManageUsers() {
   return (
     <Card>
       <ConfirmationModal isOpen={!!deletingUser} onClose={() => setDeletingUser(null)} onConfirm={confirmDelete} title="Remover Usuário?" message="Tem certeza?" />
-      <h3 className="text-lg font-bold mb-6">Controle de Acesso e Monitoramento</h3>
-      <div className="overflow-x-auto">
+      
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
+        <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+          Controle de Acesso e Monitoramento
+          <span className="text-xs font-bold bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full">
+            {appUsers.length}
+          </span>
+        </h3>
+        <div className="flex items-center gap-1 bg-slate-50 p-1.5 rounded-lg border border-slate-200 shadow-inner">
+            <span className="text-[10px] font-black text-slate-400 px-2 flex items-center gap-1 uppercase tracking-widest"><Filter size={12} /> Ordenar:</span>
+            <button 
+                onClick={() => setSortBy('default')}
+                className={`px-3 py-1.5 text-xs font-bold rounded transition-colors ${sortBy === 'default' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            >
+                Status
+            </button>
+            <button 
+                onClick={() => setSortBy('name_asc')}
+                className={`px-3 py-1.5 text-xs font-bold rounded transition-colors flex items-center gap-1.5 ${sortBy === 'name_asc' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            >
+                <ArrowUpAZ size={14} /> Nome
+            </button>
+            <button 
+                onClick={() => setSortBy('score_desc')}
+                className={`px-3 py-1.5 text-xs font-bold rounded transition-colors flex items-center gap-1.5 ${sortBy === 'score_desc' ? 'bg-white text-orange-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            >
+                <ArrowDown01 size={14} /> Pontuação
+            </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="border-b text-gray-500 text-sm">
-              <th className="py-3 px-2">Usuário</th>
-              <th className="py-3 px-2">Matérias</th>
-              <th className="py-3 px-2 text-center">Score</th>
-              <th className="py-3 px-2">Status</th>
-              <th className="py-3 px-2 text-right">Ações</th>
+            <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 text-xs uppercase tracking-wider font-bold">
+              <th className="py-4 px-4">Usuário</th>
+              <th className="py-4 px-4">Matérias</th>
+              <th className="py-4 px-4 text-center">Score</th>
+              <th className="py-4 px-4">Status</th>
+              <th className="py-4 px-4 text-right">Ações</th>
             </tr>
           </thead>
           <tbody>
-            {appUsers.map((u) => (
-              <tr key={u.id} className="border-b hover:bg-gray-50">
-                <td className="py-3 px-2"><div className="font-medium text-gray-900">{u.name}</div></td>
-                <td className="py-3 px-2 text-sm text-gray-700">{u.requestedSubjects?.length || 0} selecionadas</td>
-                <td className="py-3 px-2 text-center"><span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-yellow-100 text-yellow-800 font-bold text-xs">{u.score || 0}</span></td>
-                <td className="py-3 px-2"><span className={`px-2 py-1 rounded-full text-xs font-bold ${u.status === 'approved' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>{u.status === 'approved' ? 'Aprovado' : 'Pendente'}</span></td>
-                <td className="py-3 px-2 text-right">
-                    <button onClick={() => toggleStatus(u)} className={`p-2 rounded mr-2 ${u.status === 'approved' ? 'text-red-600' : 'text-green-600'}`}>{u.status === 'approved' ? <XCircle size={20} /> : <CheckCircle size={20} />}</button>
-                    <button onClick={() => setDeletingUser(u)} className="p-2 rounded text-red-400 hover:text-red-600"><Trash2 size={20} /></button>
+            {sortedUsers.map((u) => (
+              <tr key={u.id} className="border-b border-slate-100 hover:bg-slate-50/50 transition-colors">
+                <td className="py-3 px-4"><div className="font-semibold text-slate-800">{u.name}</div></td>
+                <td className="py-3 px-4 text-sm text-slate-600">{u.requestedSubjects?.length || 0} selecionadas</td>
+                <td className="py-3 px-4 text-center"><span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-orange-100 text-orange-700 font-bold text-xs"><Trophy size={12}/> {u.score || 0}</span></td>
+                <td className="py-3 px-4"><span className={`px-2.5 py-1 rounded-full text-[10px] font-black tracking-widest uppercase ${u.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-700'}`}>{u.status === 'approved' ? 'Aprovado' : 'Pendente'}</span></td>
+                <td className="py-3 px-4 text-right">
+                    <button onClick={() => toggleStatus(u)} className={`p-2 rounded-lg mr-2 transition-colors ${u.status === 'approved' ? 'text-red-500 hover:bg-red-50' : 'text-emerald-600 hover:bg-emerald-50'}`}>{u.status === 'approved' ? <XCircle size={18} /> : <CheckCircle size={18} />}</button>
+                    <button onClick={() => setDeletingUser(u)} className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"><Trash2 size={18} /></button>
                 </td>
               </tr>
             ))}
+            {sortedUsers.length === 0 && (
+                <tr>
+                    <td colSpan="5" className="text-center py-8 text-slate-400 italic">Nenhum usuário encontrado.</td>
+                </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -1298,26 +1977,20 @@ function UserPortal() {
   const [currentIdentityData, setCurrentIdentityData] = useState(null);
 
   useEffect(() => {
-    const subjectsRef = collection(db, 'artifacts', appId, 'public', 'data', 'subjects');
-    const questionsRef = collection(db, 'artifacts', appId, 'public', 'data', 'questions');
-    let manualSubjects = [];
-    let questionSubjects = [];
-
-    const updateList = () => {
-      const combined = [...new Set([...manualSubjects, ...questionSubjects])]
-        .filter(s => s && s.trim().length > 0)
-        .sort((a, b) => a.localeCompare(b));
-      setAvailableSubjects(combined);
+    const fetchSubs = async () => {
+       try {
+         const subjectsRef = collection(db, 'artifacts', appId, 'public', 'data', 'subjects');
+         const snap = await getDocs(subjectsRef);
+         const manualSubjects = snap.docs.map(d => d.data().name);
+         const combined = [...new Set(manualSubjects)]
+          .filter(s => s && s.trim().length > 0)
+          .sort((a, b) => a.localeCompare(b));
+         setAvailableSubjects(combined);
+       } catch (err) {
+         console.error("Erro auth portal subjects fetch:", err);
+       }
     };
-    const unsub1 = onSnapshot(query(subjectsRef, orderBy('name')), (snap) => {
-      manualSubjects = snap.docs.map(d => d.data().name);
-      updateList();
-    });
-    const unsub2 = onSnapshot(questionsRef, (snap) => {
-      questionSubjects = snap.docs.map(d => d.data().subject);
-      updateList();
-    });
-    return () => { unsub1(); unsub2(); };
+    fetchSubs();
   }, []);
 
   useEffect(() => {
@@ -1336,6 +2009,9 @@ function UserPortal() {
         setLocalIdentity(null);
         setStatus('not_found');
       }
+    }, (err) => {
+       console.error("Erro auth portal:", err);
+       setStatus('not_found');
     });
     return () => unsub();
   }, [localIdentity]);
@@ -1375,30 +2051,31 @@ function UserPortal() {
       setSelectedSubjects(prev => prev.includes(subj) ? prev.filter(s => s !== subj) : [...prev, subj]);
   };
 
-  if (status === 'checking') return <div className="text-center py-10"><Loader2 className="animate-spin mx-auto text-blue-600" /> Verificando acesso...</div>;
+  if (status === 'checking') return <div className="text-center py-20"><Loader2 className="animate-spin mx-auto text-indigo-600 mb-4" size={40} /><span className="text-slate-500 font-medium">Verificando acesso...</span></div>;
 
   if (status === 'not_found') {
     return (
       <div className="max-w-xl mx-auto mt-10">
-        <Card>
-          <div className="text-center mb-6">
-            <h2 className="text-2xl font-bold">Matrícula</h2>
-            <p className="text-gray-500 text-sm">Preencha seus dados e escolha as matérias.</p>
+        <Card className="shadow-xl shadow-indigo-100 border-none">
+          <div className="text-center mb-8">
+            <h2 className="text-3xl font-black text-slate-800">Matrícula</h2>
+            <p className="text-slate-500 mt-2">Preencha seus dados e escolha as matérias que deseja estudar.</p>
           </div>
           <form onSubmit={handleRegister} className="space-y-6">
-            <Input label="Nome Completo" value={registrationName} onChange={(e) => setRegistrationName(e.target.value)} required />
+            <Input label="Nome Completo" value={registrationName} onChange={(e) => setRegistrationName(e.target.value)} required placeholder="Digite seu nome completo..." />
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Matérias</label>
-              <div className="border rounded-md p-4 max-h-60 overflow-y-auto space-y-2 bg-gray-50">
+              <label className="block text-sm font-semibold text-slate-700 mb-3">Matérias de Interesse</label>
+              <div className="border border-slate-200 rounded-xl p-4 max-h-64 overflow-y-auto space-y-2 bg-slate-50 shadow-inner">
                   {availableSubjects.map(subj => (
-                    <label key={subj} className="flex items-center gap-3 p-2 bg-white rounded border border-gray-100 cursor-pointer">
-                      <input type="checkbox" checked={selectedSubjects.includes(subj)} onChange={() => handleSubjectToggle(subj)} className="w-5 h-5 text-blue-600" />
-                      <span className="text-gray-700 font-medium">{subj}</span>
+                    <label key={subj} className="flex items-center gap-3 p-3 bg-white rounded-lg border border-slate-100 cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/50 transition-all shadow-sm">
+                      <input type="checkbox" checked={selectedSubjects.includes(subj)} onChange={() => handleSubjectToggle(subj)} className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500 border-slate-300" />
+                      <span className="text-slate-700 font-semibold">{subj}</span>
                     </label>
                   ))}
+                  {availableSubjects.length === 0 && <p className="text-sm text-slate-400 italic text-center py-4">Nenhuma matéria disponível no momento.</p>}
               </div>
             </div>
-            <Button type="submit" className="w-full text-lg py-3">Solicitar Matrícula</Button>
+            <Button type="submit" className="w-full text-lg py-4 mt-4 shadow-lg shadow-indigo-200">Solicitar Acesso</Button>
           </form>
         </Card>
       </div>
@@ -1407,11 +2084,16 @@ function UserPortal() {
 
   if (status === 'pending') {
     return (
-      <div className="max-w-md mx-auto mt-10">
-        <Card className="text-center py-10">
-          <AlertCircle size={48} className="mx-auto text-yellow-500 mb-4" />
-          <h2 className="text-2xl font-bold text-gray-800 mb-2">Matrícula em Análise</h2>
-          <div className="bg-yellow-50 text-yellow-800 text-sm p-4 rounded-md mt-4">Aguarde a liberação do administrador.</div>
+      <div className="max-w-md mx-auto mt-16 animate-in zoom-in-95 duration-500">
+        <Card className="text-center py-12 shadow-xl shadow-yellow-100 border-none">
+          <div className="bg-yellow-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
+             <AlertCircle size={40} className="text-yellow-500" />
+          </div>
+          <h2 className="text-3xl font-black text-slate-800 mb-3">Em Análise</h2>
+          <p className="text-slate-500 px-4">Sua solicitação foi enviada e está aguardando a liberação do administrador.</p>
+          <div className="bg-yellow-50 text-yellow-800 text-sm font-semibold p-4 rounded-lg mt-8 border border-yellow-200">
+             Por favor, retorne mais tarde.
+          </div>
         </Card>
       </div>
     );
@@ -1430,22 +2112,28 @@ function UserPortal() {
 
 // --- Search Interface ---
 function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
-  const [questions, setQuestions] = useState([]);
+  const [questionsCache, setQuestionsCache] = useState({});
+  const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
   const [favorites, setFavorites] = useState([]);
   const [history, setHistory] = useState([]);
+  const [weekSettings, setWeekSettings] = useState({});
    
   const [selectedSubject, setSelectedSubject] = useState(null);
   const [selectedWeek, setSelectedWeek] = useState(null);
   const [queryText, setQueryText] = useState('');
    
   const [isSuggesting, setIsSuggesting] = useState(false);
-  const [suggestionForm, setSuggestionForm] = useState({ question: '', answer: '' });
+  const [suggestionForm, setSuggestionForm] = useState({ question: '', alternatives: '', answer: '', qImg: '', aImg: '' });
   const [isSendingSuggestion, setIsSendingSuggestion] = useState(false);
   const [votedQuestions, setVotedQuestions] = useState({});
 
   const safeUserId = (userId && typeof userId === 'string') ? userId : '????';
   const safeUserName = userName || 'Visitante';
   const watermarkText = `${safeUserName} - ${safeUserId.slice(0, 8)}`;
+
+  const currentQuestions = useMemo(() => {
+      return questionsCache[selectedSubject] || [];
+  }, [questionsCache, selectedSubject]);
 
   const handleBack = () => {
     if (selectedWeek) {
@@ -1457,11 +2145,34 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
   };
 
   useEffect(() => {
-    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'questions'), orderBy('question', 'asc'));
-    const unsub = onSnapshot(q, (snap) => {
-      const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setQuestions(data);
-    });
+    if (selectedSubject && !questionsCache[selectedSubject] && !isLoadingQuestions) {
+        setIsLoadingQuestions(true);
+        const fetchQuestions = async () => {
+            try {
+                const q = query(
+                    collection(db, 'artifacts', appId, 'public', 'data', 'questions'),
+                    where("subject", "==", selectedSubject)
+                );
+                const querySnapshot = await getDocs(q);
+                const data = querySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                data.sort((a, b) => (a.question || '').localeCompare(b.question || ''));
+                
+                setQuestionsCache(prev => ({ ...prev, [selectedSubject]: data }));
+            } catch (e) {
+                console.error("Erro ao buscar questões", e);
+            } finally {
+                setIsLoadingQuestions(false);
+            }
+        };
+        fetchQuestions();
+    }
+  }, [selectedSubject, questionsCache, isLoadingQuestions]);
+
+  useEffect(() => {
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'week_config');
+    const unsub = onSnapshot(docRef, (snap) => {
+      if(snap.exists()) setWeekSettings(snap.data());
+    }, (err) => console.error("Erro week config:", err));
     return () => unsub();
   }, []);
 
@@ -1472,7 +2183,7 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
         const data = docSnap.data();
         setFavorites(data.favorites || []);
       }
-    });
+    }, (err) => console.error("Erro favoritos:", err));
     return () => unsub();
   }, [userId]);
 
@@ -1483,10 +2194,8 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
 
   const uniqueSubjects = useMemo(() => {
     const safeAllowed = Array.isArray(allowedSubjects) ? allowedSubjects : [];
-    if (safeAllowed.length > 0) return [...safeAllowed].filter(s => s && typeof s === 'string').sort();
-    const allSubjectsInQuestions = questions.map(q => q.subject).filter(Boolean);
-    return [...new Set(allSubjectsInQuestions)].sort();
-  }, [questions, allowedSubjects]);
+    return [...safeAllowed].filter(s => s && typeof s === 'string').sort();
+  }, [allowedSubjects]);
 
   const filteredSubjects = useMemo(() => {
     if (!queryText.trim()) return uniqueSubjects; 
@@ -1538,7 +2247,27 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
         const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'questions', questionId);
         const field = type === 'yes' ? 'votes_positive' : 'votes_negative';
         await updateDoc(docRef, { [field]: increment(1) });
+        
+        setQuestionsCache(prev => {
+            const subjectQs = prev[selectedSubject] || [];
+            const updatedQs = subjectQs.map(q => q.id === questionId ? { ...q, [field]: (q[field] || 0) + 1 } : q);
+            return { ...prev, [selectedSubject]: updatedQs };
+        });
     } catch (e) {
+        setVotedQuestions(prev => ({...prev, [questionId]: false}));
+    }
+  };
+
+  const handleQuizVote = async (questionId, type) => {
+    if (votedQuestions[questionId]) return;
+    setVotedQuestions(prev => ({...prev, [questionId]: true}));
+    try {
+        const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'questions', questionId);
+        const field = type === 'yes' ? 'quiz_yes' : 'quiz_no';
+        await updateDoc(docRef, { [field]: increment(1) });
+        setQuestions(prev => prev.map(q => q.id === questionId ? { ...q, [field]: (q[field] || 0) + 1 } : q));
+    } catch (e) {
+        console.error("Erro ao votar no quiz:", e);
         setVotedQuestions(prev => ({...prev, [questionId]: false}));
     }
   };
@@ -1552,43 +2281,48 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
         subject: selectedSubject,
         week: selectedWeek,
         question: suggestionForm.question,
+        alternatives: suggestionForm.alternatives,
         answer: suggestionForm.answer,
+        questionImage: '', 
+        answerImage: '', 
         submittedBy: userId,
         createdAt: serverTimestamp(),
         status: 'pending'
       });
-      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'app_users', userId), { score: increment(1) });
-      alert("Questão enviada! Você ganhou +1 ponto.");
+      
+      alert("Questão enviada para análise! Se aprovada, você ganhará pontos.");
       setIsSuggesting(false);
-      setSuggestionForm({ question: '', answer: '' });
+      setSuggestionForm({ question: '', alternatives: '', answer: '', qImg: '', aImg: '' });
     } catch (error) { alert("Erro ao enviar."); } finally { setIsSendingSuggestion(false); }
   };
 
   if (!selectedSubject) {
     return (
-      <div className="space-y-6 max-w-3xl mx-auto relative z-10">
+      <div className="space-y-8 max-w-3xl mx-auto relative z-10">
         <Watermark text={watermarkText} />
         
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-4 gap-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-6 gap-4">
           <div>
-            <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+            <h2 className="text-3xl font-black text-slate-800 flex items-center gap-3">
                Olá, {safeUserName}
-               <span className="text-sm bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full flex items-center gap-1 shadow-sm border border-yellow-200">
-                 <Trophy size={14} className="fill-yellow-600 text-yellow-700" />
+               <span className="text-sm bg-orange-100 text-orange-700 px-3 py-1.5 rounded-full flex items-center gap-1 shadow-sm border border-orange-200 uppercase tracking-widest">
+                 <Trophy size={14} className="fill-orange-500 text-orange-600" />
                  <span className="font-bold">{userScore || 0}</span> <span className="hidden sm:inline">Pontos</span>
                </span>
             </h2>
-            <p className="text-gray-500 mt-1">
-              {queryText.trim() ? "Resultados:" : "Matérias liberadas para você:"}
+            <p className="text-slate-500 mt-2 font-medium">
+              {queryText.trim() ? "Resultados:" : "Selecione uma matéria liberada para estudar:"}
             </p>
           </div>
         </div>
 
-        <div className="relative">
-          <Search className="absolute left-3 top-3 text-gray-400" size={24} />
+        <div className="relative group">
+          <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+             <Search className="text-slate-400 group-focus-within:text-indigo-500 transition-colors" size={22} />
+          </div>
           <input 
             type="text"
-            className="w-full pl-12 pr-4 py-4 rounded-xl border border-gray-200 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-lg"
+            className="w-full pl-12 pr-4 py-4 rounded-xl border border-slate-200 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 text-lg transition-all bg-white"
             placeholder="Pesquise nas suas matérias..."
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
@@ -1596,15 +2330,15 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
         </div>
 
         {!queryText.trim() && history.length > 0 && (
-          <div className="space-y-6 animate-fade-in">
+          <div className="space-y-4 animate-in fade-in">
               <div>
-                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <History size={16} /> Recentes
+                <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
+                  <History size={14} /> Acessados Recentemente
                 </h3>
                 <div className="flex flex-wrap gap-2">
                   {history.map((hist, idx) => (
                     uniqueSubjects.includes(hist) && (
-                      <button key={idx} onClick={() => handleSubjectClick(hist)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 transition-colors text-sm">
+                      <button key={idx} onClick={() => handleSubjectClick(hist)} className="px-4 py-2 bg-white border border-slate-200 text-slate-600 font-semibold rounded-full hover:border-indigo-300 hover:text-indigo-600 transition-all text-sm shadow-sm hover:shadow active:scale-95">
                         {hist}
                       </button>
                     )
@@ -1619,22 +2353,23 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
             <div 
               key={idx}
               onClick={() => handleSubjectClick(subject)}
-              className="bg-white p-6 rounded-lg shadow-sm border border-gray-100 hover:shadow-md hover:border-blue-200 cursor-pointer transition-all flex justify-between items-center group select-none relative z-10"
+              className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 hover:shadow-xl hover:shadow-indigo-100 hover:border-indigo-200 cursor-pointer transition-all duration-300 flex justify-between items-center group select-none relative z-10 transform hover:-translate-y-1"
             >
-              <div className="flex items-center gap-3">
-                <div className="bg-blue-50 p-3 rounded-lg text-blue-600 group-hover:bg-blue-100 transition-colors">
+              <div className="flex items-center gap-4">
+                <div className="bg-indigo-50 p-3.5 rounded-xl text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors duration-300 shadow-inner">
                   <GraduationCap size={24} />
                 </div>
-                <h3 className="font-semibold text-lg text-gray-800">{subject}</h3>
+                <h3 className="font-bold text-lg text-slate-800 group-hover:text-indigo-900 transition-colors">{subject}</h3>
               </div>
-              <button onClick={(e) => toggleFavorite(subject, e)} className="text-gray-300 hover:text-yellow-500 transition-colors p-2">
-                <Star size={24} className={favorites.includes(subject) ? "text-yellow-500 fill-yellow-500" : ""} />
+              <button onClick={(e) => toggleFavorite(subject, e)} className="text-slate-200 hover:text-yellow-400 transition-colors p-2 active:scale-75">
+                <Star size={24} className={favorites.includes(subject) ? "text-yellow-400 fill-yellow-400" : ""} />
               </button>
             </div>
           ))}
           {filteredSubjects.length === 0 && (
-            <div className="col-span-full text-center py-16 bg-white rounded-xl border border-dashed border-gray-200 relative z-10">
-               <p className="text-gray-500 max-w-sm mx-auto">Nenhuma matéria encontrada ou liberada.</p>
+            <div className="col-span-full text-center py-20 bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 relative z-10">
+               <BookOpen size={48} className="mx-auto text-slate-300 mb-4" />
+               <p className="text-slate-500 font-medium max-w-sm mx-auto">Nenhuma matéria encontrada ou liberada.</p>
             </div>
           )}
         </div>
@@ -1644,130 +2379,155 @@ function SearchInterface({ userName, userId, allowedSubjects, userScore }) {
 
   if (selectedSubject && !selectedWeek) {
     return (
-      <div className="max-w-3xl mx-auto space-y-6 relative z-10">
+      <div className="max-w-3xl mx-auto space-y-6 relative z-10 animate-in slide-in-from-right-8 duration-300">
         <Watermark text={watermarkText} />
         
-        <div className="flex justify-between items-center mb-4">
-            <button onClick={handleBack} className="flex items-center text-gray-500 hover:text-blue-600 transition-colors">
-                <ChevronLeft size={20} /> Voltar para Matérias
+        <div className="flex justify-between items-center mb-6">
+            <button onClick={handleBack} className="flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-indigo-600 transition-colors bg-white px-4 py-2 rounded-lg shadow-sm border border-slate-200">
+                <ChevronLeft size={18} /> Voltar
             </button>
-            <div className="text-sm bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full flex items-center gap-1 shadow-sm border border-yellow-200">
-                 <Trophy size={14} className="fill-yellow-600 text-yellow-700" />
-                 <span className="font-bold">{userScore || 0}</span>
+            <div className="text-xs bg-orange-100 text-orange-700 px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-sm border border-orange-200 font-black uppercase tracking-wider">
+                 <Trophy size={14} className="fill-orange-500" />
+                 Score: {userScore || 0}
             </div>
         </div>
 
-        <div className="bg-blue-600 text-white p-8 rounded-xl shadow-lg mb-8 relative overflow-hidden">
+        <div className="bg-gradient-to-br from-indigo-600 to-indigo-800 text-white p-8 rounded-2xl shadow-xl shadow-indigo-200 mb-8 relative overflow-hidden">
            <div className="relative z-10">
-             <h2 className="text-3xl font-bold mb-2">{selectedSubject}</h2>
-             <p className="opacity-90">Selecione a semana para visualizar o conteúdo.</p>
+             <h2 className="text-3xl font-black mb-2 tracking-tight">{selectedSubject}</h2>
+             <p className="opacity-80 font-medium">Selecione uma semana abaixo para visualizar o conteúdo de estudos.</p>
            </div>
-           <div className="absolute top-0 right-0 p-4 opacity-10 text-white font-bold text-4xl transform rotate-12 select-none pointer-events-none">
-             {safeUserId.slice(0,4)}
+           <div className="absolute -top-10 -right-10 opacity-10 text-white transform rotate-12 scale-150 select-none pointer-events-none">
+             <BookOpen size={200} />
            </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-          {[1, 2, 3, 4, 5, 6, 7].map(week => (
-             <button
-               key={week}
-               onClick={() => {
-                   setSelectedWeek(String(week));
-                   try {
-                     window.history.pushState({ page: 'questions-list' }, '');
-                   } catch(e) {}
-                   window.scrollTo({ top: 0, behavior: 'smooth' });
-               }}
-               className="bg-white p-6 rounded-xl border border-gray-200 hover:border-blue-500 hover:shadow-lg transition-all text-left flex flex-col gap-4 group relative z-10"
-             >
-               <div className="flex justify-between items-start">
-                 <div className="bg-gray-50 p-3 rounded-lg text-gray-600 group-hover:bg-blue-50 group-hover:text-blue-600 transition-colors">
-                   <Calendar size={24} />
+          {ALL_WEEKS.map(week => {
+             const isLocked = weekSettings[`week_${week}_locked`];
+             
+             if (isLocked) return null;
+
+             return (
+               <button
+                 key={week}
+                 onClick={() => {
+                     setSelectedWeek(String(week));
+                     try {
+                       window.history.pushState({ page: 'questions-list' }, '');
+                     } catch(e) {}
+                     window.scrollTo({ top: 0, behavior: 'smooth' });
+                 }}
+                 className="bg-white p-6 rounded-2xl border border-slate-100 hover:border-indigo-400 hover:shadow-lg hover:shadow-indigo-100/50 transition-all duration-300 text-left flex flex-col gap-5 group relative z-10 transform hover:-translate-y-1"
+               >
+                 <div className="flex justify-between items-start">
+                   <div className="bg-slate-50 p-3 rounded-xl text-slate-500 group-hover:bg-indigo-600 group-hover:text-white transition-colors duration-300 shadow-inner">
+                     <Calendar size={24} />
+                   </div>
+                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{getWeekLabel(week)}</span>
                  </div>
-                 <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">Semana {week}</span>
-               </div>
-               <span className="font-bold text-lg text-gray-800 group-hover:text-blue-700">Acessar Conteúdo</span>
-             </button>
-          ))}
+                 <span className="font-bold text-lg text-slate-800 group-hover:text-indigo-700 transition-colors">Acessar Conteúdo</span>
+               </button>
+            );
+          })}
         </div>
       </div>
     );
   }
 
   if (selectedSubject && selectedWeek) {
-    const weekQuestions = questions.filter(q => 
-      q.subject === selectedSubject && String(q.week || '1') === String(selectedWeek)
+    const weekQuestions = currentQuestions.filter(q => 
+      String(q.week || '1') === String(selectedWeek)
     );
 
     return (
-      <div className="max-w-3xl mx-auto space-y-6 relative z-10">
+      <div className="max-w-3xl mx-auto space-y-6 relative z-10 animate-in slide-in-from-bottom-8 duration-500">
         <Watermark text={watermarkText} />
 
         {isSuggesting && (
-          <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-            <Card className="max-w-lg w-full relative">
-              <button onClick={() => setIsSuggesting(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"><X size={24} /></button>
-              <h3 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2"><FileQuestion className="text-blue-600" /> Nova Questão</h3>
-              <form onSubmit={handleSuggest} className="space-y-4">
-                <div className="bg-gray-50 p-3 rounded border border-gray-200 text-sm text-gray-600 mb-2"><strong>Contexto:</strong> {selectedSubject} - Semana {selectedWeek}</div>
-                <div><label className="block text-sm font-medium text-gray-700 mb-1">Pergunta</label><textarea className="w-full px-3 py-2 border rounded-md" rows="3" value={suggestionForm.question} onChange={(e) => setSuggestionForm({...suggestionForm, question: e.target.value})} required /></div>
-                <div><label className="block text-sm font-medium text-gray-700 mb-1">Resposta</label><textarea className="w-full px-3 py-2 border rounded-md" rows="4" value={suggestionForm.answer} onChange={(e) => setSuggestionForm({...suggestionForm, answer: e.target.value})} required /></div>
-                <div className="flex gap-2 pt-2">
-                  <Button variant="secondary" onClick={() => setIsSuggesting(false)} className="flex-1">Cancelar</Button>
-                  <Button type="submit" className="flex-1" disabled={isSendingSuggestion}>{isSendingSuggestion ? <Loader2 className="animate-spin" /> : <><Send size={16} /> Enviar</>}</Button>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+            <Card className="max-w-lg w-full relative shadow-2xl">
+              <button onClick={() => setIsSuggesting(false)} className="absolute top-4 right-4 p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors"><X size={20} /></button>
+              <h3 className="text-xl font-black text-slate-800 mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
+                  <div className="bg-indigo-100 p-2 rounded-lg text-indigo-600"><Plus size={20} /></div> Adicionar Questão
+              </h3>
+              <form onSubmit={handleSuggest} className="space-y-5">
+                <div className="bg-indigo-50 p-4 rounded-xl border border-indigo-100 text-sm text-indigo-800 mb-2 font-semibold flex items-center gap-2">
+                    <BookOpen size={16} className="text-indigo-500" /> {selectedSubject} - {getWeekLabel(selectedWeek)}
+                </div>
+                <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Sua Pergunta</label>
+                    <textarea className="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-slate-50 text-slate-800" rows="3" value={suggestionForm.question} onChange={(e) => setSuggestionForm({...suggestionForm, question: e.target.value})} required placeholder="Digite a pergunta de forma clara..." />
+                </div>
+                <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Alternativas (Opcional)</label>
+                    <textarea className="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-slate-50 text-slate-800" rows="3" value={suggestionForm.alternatives} onChange={(e) => setSuggestionForm({...suggestionForm, alternatives: e.target.value})} placeholder="Ex: A) ... B) ... C) ..." />
+                </div>
+                <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Resposta Correta</label>
+                    <textarea className="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-slate-50 text-slate-800" rows="4" value={suggestionForm.answer} onChange={(e) => setSuggestionForm({...suggestionForm, answer: e.target.value})} required placeholder="Forneça a explicação detalhada da resposta..." />
+                </div>
+                <div className="flex gap-3 pt-4 border-t border-slate-100">
+                  <Button variant="secondary" onClick={() => setIsSuggesting(false)} className="flex-1 py-3">Cancelar</Button>
+                  <Button type="submit" className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700" disabled={isSendingSuggestion}>{isSendingSuggestion ? <Loader2 className="animate-spin" /> : <><Send size={18} /> Enviar Sugestão</>}</Button>
                 </div>
               </form>
             </Card>
           </div>
         )}
 
-        <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-4">
-                    <button onClick={handleBack} className="flex items-center text-gray-500 hover:text-blue-600 transition-colors">
-                        <ChevronLeft size={20} /> Voltar
+        <div className="flex flex-col gap-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+                    <button onClick={handleBack} className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-indigo-600 transition-colors uppercase tracking-wider bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-indigo-50 hover:border-indigo-200">
+                        <ChevronLeft size={16} /> Voltar
                     </button>
-                    <div className="h-6 w-px bg-gray-300"></div>
-                    <span className="text-gray-500 font-medium">{selectedSubject}</span>
-                    <span className="text-gray-300">/</span>
-                    <span className="font-bold text-blue-600">Semana {selectedWeek}</span>
+                    <div className="h-6 w-px bg-slate-200 hidden sm:block"></div>
+                    <span className="text-slate-500 font-semibold text-sm truncate max-w-[150px] sm:max-w-[200px]">{selectedSubject}</span>
+                    <span className="text-slate-300">/</span>
+                    <span className="font-black text-indigo-600 text-sm uppercase tracking-wide">{getWeekLabel(selectedWeek)}</span>
                 </div>
-                <div className="text-sm bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full flex items-center gap-1 shadow-sm border border-yellow-200">
-                    <Trophy size={14} className="fill-yellow-600 text-yellow-700" />
-                    <span className="font-bold">{userScore || 0}</span>
+                <div className="text-xs bg-orange-100 text-orange-700 px-3 py-1.5 rounded-full flex items-center gap-1.5 font-black uppercase tracking-wider w-fit">
+                    <Trophy size={14} className="fill-orange-500" />
+                    Score: {userScore || 0}
                 </div>
             </div>
 
-            <div className="flex justify-end">
-                <Button onClick={() => setIsSuggesting(true)} className="shadow-md bg-blue-600 text-white hover:bg-blue-700 text-sm py-1.5 border-none"><Plus size={16} /> Contribuir com Questão</Button>
+            <div className="flex flex-col items-end gap-1.5">
+                <Button onClick={() => setIsSuggesting(true)} className="shadow-lg shadow-indigo-200 bg-indigo-600 text-white hover:bg-indigo-700 text-sm py-2.5 px-5 rounded-xl border-none font-bold">
+                    <Plus size={18} /> Adicionar Nova Questão
+                </Button>
+                <span className="text-[11px] font-semibold text-slate-400">Apareceu uma questão nova? Adicione clicando no botão acima</span>
             </div>
         </div>
 
-        {weekQuestions.length === 0 ? (
-          <div className="text-center py-20 bg-white rounded-xl border border-gray-100 shadow-sm relative z-10">
-            <div className="bg-gray-50 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 text-gray-400"><FolderOpen size={32} /></div>
-            <h3 className="text-xl font-bold text-gray-800 mb-2">Sem Conteúdo</h3>
-            <p className="text-gray-500">Nenhuma pergunta cadastrada para esta semana.</p>
-            <p className="text-sm text-blue-500 mt-2 cursor-pointer hover:underline" onClick={() => setIsSuggesting(true)}>Seja o primeiro a adicionar uma questão!</p>
+        {isLoadingQuestions ? (
+           <div className="text-center py-20 bg-white rounded-2xl border border-slate-100 shadow-sm">
+             <Loader2 className="animate-spin mx-auto text-indigo-600 mb-4" size={40} />
+             <p className="text-slate-500 font-medium">Buscando questões...</p>
+           </div>
+        ) : weekQuestions.length === 0 ? (
+          <div className="text-center py-24 bg-white rounded-3xl border-2 border-dashed border-slate-200 shadow-sm relative z-10">
+            <div className="bg-slate-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 shadow-inner">
+               <FolderOpen size={40} className="text-slate-300" />
+            </div>
+            <h3 className="text-xl font-black text-slate-800 mb-2">Sem Conteúdo</h3>
+            <p className="text-slate-500 mb-6 max-w-sm mx-auto">Nenhuma pergunta foi cadastrada no sistema para esta semana ainda.</p>
+            <Button onClick={() => setIsSuggesting(true)} variant="outline" className="mx-auto border-indigo-200 text-indigo-600 hover:bg-indigo-50">Seja o primeiro a adicionar!</Button>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4 pb-12">
              {weekQuestions.map(item => (
-                <div key={item.id} className="bg-white rounded-lg shadow-sm border border-gray-100 p-6 hover:shadow-md transition-shadow select-none print:hidden relative overflow-hidden" onContextMenu={(e) => {e.preventDefault();}}>
-                  <h3 className="text-lg font-semibold text-gray-800 mb-2 flex items-start gap-2 relative z-10"><span className="text-blue-500 select-none font-bold">P:</span> {item.question}</h3>
-                  <div className="mt-3 text-gray-800 text-lg leading-relaxed pl-4 border-l-4 border-blue-500 bg-blue-50/30 p-4 rounded-r relative z-10"><span className="font-bold text-blue-900 block mb-1">Resposta:</span>{item.answer}</div>
-                  <div className="mt-6 pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-10">
-                      <span className="text-sm text-gray-500 font-medium flex items-center gap-2"><MessageCircle size={16} /> A resposta está correta?</span>
-                      {votedQuestions[item.id] ? (
-                          <div className="text-sm text-green-600 font-bold bg-green-50 px-3 py-1 rounded-full animate-in fade-in">Obrigado pelo seu feedback!</div>
-                      ) : (
-                         <div className="flex gap-2">
-                             <button onClick={() => handleVote(item.id, 'yes')} className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-gray-200 text-gray-600 hover:bg-green-50 hover:text-green-700 hover:border-green-200 transition-all text-sm font-medium"><ThumbsUp size={14} /> Sim</button>
-                             <button onClick={() => handleVote(item.id, 'no')} className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-gray-200 text-gray-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-all text-sm font-medium"><ThumbsDown size={14} /> Não</button>
-                         </div>
-                      )}
-                  </div>
-                </div>
+                selectedWeek === '8' ? (
+                  <QuizCard key={item.id} item={item} onVote={handleQuizVote} votedState={votedQuestions} />
+                ) : (
+                  <ExpandableQuestionCard 
+                     key={item.id}
+                     item={item}
+                     handleVote={handleVote}
+                     votedQuestions={votedQuestions}
+                  />
+                )
              ))}
           </div>
         )}
